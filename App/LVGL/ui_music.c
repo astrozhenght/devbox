@@ -9,6 +9,8 @@
 #define SPECTRUM_BAR_COUNT 16U
 #define SPECTRUM_MAIN_BANDS 4U
 #define SPECTRUM_COLOR_COUNT 5U
+#define SPECTRUM_WATERFALL_ROWS 18U
+#define SPECTRUM_CURVE_POINTS 64U
 #define MUSIC_LIST_PAGE_SIZE 16U
 
 typedef enum
@@ -16,6 +18,10 @@ typedef enum
     SPECTRUM_VIEW_RING,
     SPECTRUM_VIEW_BARS,
     SPECTRUM_VIEW_WAVE,
+    SPECTRUM_VIEW_EQUALIZER,
+    SPECTRUM_VIEW_CURVE,
+    SPECTRUM_VIEW_MOUNTAIN,
+    SPECTRUM_VIEW_WATERFALL,
     SPECTRUM_VIEW_COUNT
 } spectrum_view_t;
 
@@ -63,10 +69,14 @@ typedef struct
     audio_spectrum_snapshot_t spectrum;
     uint8_t spectrum_main[SPECTRUM_MAIN_BANDS];
     uint8_t spectrum_previous[SPECTRUM_MAIN_BANDS];
+    uint8_t spectrum_waterfall[SPECTRUM_WATERFALL_ROWS][SPECTRUM_BAR_COUNT];
     uint32_t spectrum_lane;
     uint32_t spectrum_lane_target;
+    uint32_t spectrum_waterfall_frame;
+    uint32_t spectrum_waterfall_playback_id;
     uint8_t spectrum_view;
     bool spectrum_initialized;
+    bool spectrum_waterfall_initialized;
 } music_ui_t;
 static music_ui_t ui;
 /* 退出播放器页面后仍保留可恢复的音量。 */
@@ -463,6 +473,43 @@ static void spectrum_visual_levels(uint8_t bars[SPECTRUM_BAR_COUNT])
     }
 }
 
+/* 固定频率均衡器：每根柱合并两个相邻 FFT 频带，始终从左低频排到右高频。 */
+static void spectrum_equalizer_levels(uint8_t bars[SPECTRUM_BAR_COUNT])
+{
+    const unsigned source_per_bar = MUSIC_SPECTRUM_BANDS / SPECTRUM_BAR_COUNT;
+    for (unsigned bar = 0; bar < SPECTRUM_BAR_COUNT; bar++)
+    {
+        unsigned sum = 0;
+        uint8_t peak = 0;
+        for (unsigned i = 0; i < source_per_bar; i++)
+        {
+            uint8_t level = ui.spectrum.levels[bar * source_per_bar + i];
+            sum += level;
+            if (level > peak) peak = level;
+        }
+        /* 平均值保持频带稳定，峰值让鼓点和高音瞬态仍有明显跳动。 */
+        bars[bar] = spectrum_limit_level((sum / source_per_bar + peak) / 2U);
+    }
+}
+
+/* 每个新 FFT 快照追加一行，最新频谱位于底部，历史随时间向上移动。 */
+static void spectrum_update_waterfall(bool playing, uint32_t playback_id)
+{
+    if (playback_id != ui.spectrum_waterfall_playback_id)
+    {
+        memset(ui.spectrum_waterfall, 0, sizeof(ui.spectrum_waterfall));
+        ui.spectrum_waterfall_playback_id = playback_id;
+        ui.spectrum_waterfall_initialized = false;
+    }
+    if (!playing || (ui.spectrum_waterfall_initialized &&
+                     ui.spectrum.frames == ui.spectrum_waterfall_frame)) return;
+    memmove(ui.spectrum_waterfall[0], ui.spectrum_waterfall[1],
+            sizeof(ui.spectrum_waterfall) - sizeof(ui.spectrum_waterfall[0]));
+    spectrum_equalizer_levels(ui.spectrum_waterfall[SPECTRUM_WATERFALL_ROWS - 1U]);
+    ui.spectrum_waterfall_frame = ui.spectrum.frames;
+    ui.spectrum_waterfall_initialized = true;
+}
+
 static lv_color_t spectrum_bar_color(unsigned index)
 {
     static const uint32_t palette[SPECTRUM_COLOR_COUNT] =
@@ -498,6 +545,110 @@ static void spectrum_draw_columns(lv_draw_ctx_t *draw, const lv_area_t *area,
         column.bg_opa = bars[i] == 0U ? LV_OPA_20 : LV_OPA_COVER;
         lv_draw_rect(draw, &column, &coords);
         x += bar_width + gap;
+    }
+}
+
+/* Catmull-Rom 插值保留各频带峰谷，同时避免逐点直连产生折角。 */
+static void spectrum_curve_points(const lv_area_t *area,
+                                  const uint8_t bars[SPECTRUM_BAR_COUNT],
+                                  lv_point_t points[SPECTRUM_CURVE_POINTS])
+{
+    const lv_coord_t side = 12;
+    const lv_coord_t bottom = 12;
+    lv_coord_t width = lv_area_get_width(area) - side * 2;
+    lv_coord_t baseline = area->y2 - bottom;
+    for (unsigned i = 0; i < SPECTRUM_CURVE_POINTS; i++)
+    {
+        float position = (float)i * (SPECTRUM_BAR_COUNT - 1U) / (SPECTRUM_CURVE_POINTS - 1U);
+        unsigned index = (unsigned)position;
+        float t = position - index;
+        unsigned i0 = index > 0U ? index - 1U : index;
+        unsigned i1 = index;
+        unsigned i2 = index + 1U < SPECTRUM_BAR_COUNT ? index + 1U : index;
+        unsigned i3 = index + 2U < SPECTRUM_BAR_COUNT ? index + 2U : i2;
+        float p0 = bars[i0];
+        float p1 = bars[i1];
+        float p2 = bars[i2];
+        float p3 = bars[i3];
+        float level = 0.5f * ((2.0f * p1) + (-p0 + p2) * t +
+                             (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t * t +
+                             (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t * t * t);
+        if (level < 0.0f) level = 0.0f;
+        if (level > 100.0f) level = 100.0f;
+        lv_coord_t height = level < 1.0f ? 4 : 6 + (lv_coord_t)(level * 1.4f);
+        points[i].x = area->x1 + side + (lv_coord_t)(i * width / (SPECTRUM_CURVE_POINTS - 1U));
+        points[i].y = baseline - height;
+    }
+}
+
+static void spectrum_draw_frequency_curve(lv_draw_ctx_t *draw, const lv_area_t *area,
+                                          const uint8_t bars[SPECTRUM_BAR_COUNT], bool fill)
+{
+    lv_point_t points[SPECTRUM_CURVE_POINTS];
+    spectrum_curve_points(area, bars, points);
+    if (fill)
+    {
+        lv_coord_t baseline = area->y2 - 12;
+        lv_draw_rect_dsc_t mountain;
+        lv_draw_rect_dsc_init(&mountain);
+        mountain.bg_opa = (lv_opa_t)70;
+        /* LVGL 8.3 只支持凸多边形，按相邻采样点拆成凸四边形填充。 */
+        for (unsigned i = 1; i < SPECTRUM_CURVE_POINTS; i++)
+        {
+            lv_point_t segment[4] =
+            {
+                points[i - 1U], points[i],
+                {points[i].x, baseline}, {points[i - 1U].x, baseline}
+            };
+            unsigned color_index = (i - 1U) * SPECTRUM_BAR_COUNT /
+                                   (SPECTRUM_CURVE_POINTS - 1U);
+            mountain.bg_color = spectrum_bar_color(color_index);
+            lv_draw_polygon(draw, &mountain, segment, 4);
+        }
+    }
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.width = 3;
+    line.round_start = 1;
+    line.round_end = 1;
+    for (unsigned i = 1; i < SPECTRUM_CURVE_POINTS; i++)
+    {
+        unsigned color_index = (i - 1U) * SPECTRUM_BAR_COUNT / (SPECTRUM_CURVE_POINTS - 1U);
+        line.color = spectrum_bar_color(color_index);
+        lv_draw_line(draw, &line, &points[i - 1U], &points[i]);
+    }
+}
+
+/* 颜色表示频率位置，亮度表示能量；顶部最旧、底部最新。 */
+static void spectrum_draw_waterfall(lv_draw_ctx_t *draw, const lv_area_t *area)
+{
+    const lv_coord_t side = 8;
+    const lv_coord_t gap = 1;
+    lv_coord_t content_width = lv_area_get_width(area) - side * 2;
+    lv_coord_t content_height = lv_area_get_height(area) - side * 2;
+    lv_coord_t cell_width = content_width / SPECTRUM_BAR_COUNT;
+    lv_coord_t cell_height = content_height / SPECTRUM_WATERFALL_ROWS;
+    lv_coord_t left = area->x1 + (lv_area_get_width(area) - cell_width * SPECTRUM_BAR_COUNT) / 2;
+    lv_coord_t top = area->y1 + (lv_area_get_height(area) - cell_height * SPECTRUM_WATERFALL_ROWS) / 2;
+    lv_draw_rect_dsc_t cell;
+    lv_draw_rect_dsc_init(&cell);
+    cell.radius = 2;
+    for (unsigned row = 0; row < SPECTRUM_WATERFALL_ROWS; row++)
+    {
+        for (unsigned column = 0; column < SPECTRUM_BAR_COUNT; column++)
+        {
+            uint8_t level = ui.spectrum_waterfall[row][column];
+            lv_area_t coords =
+            {
+                left + (lv_coord_t)column * cell_width,
+                top + (lv_coord_t)row * cell_height,
+                left + (lv_coord_t)(column + 1U) * cell_width - gap - 1,
+                top + (lv_coord_t)(row + 1U) * cell_height - gap - 1
+            };
+            cell.bg_color = spectrum_bar_color(column);
+            cell.bg_opa = level == 0U ? LV_OPA_10 : (lv_opa_t)(40U + level * 215U / 100U);
+            lv_draw_rect(draw, &cell, &coords);
+        }
     }
 }
 
@@ -554,6 +705,25 @@ static void spectrum_draw(lv_event_t *event)
     int cy = (area.y1 + area.y2) / 2;
     uint8_t bars[SPECTRUM_BAR_COUNT];
     spectrum_visual_levels(bars);
+    if (ui.spectrum_view == SPECTRUM_VIEW_WATERFALL)
+    {
+        spectrum_draw_waterfall(draw, &area);
+        return;
+    }
+    if (ui.spectrum_view == SPECTRUM_VIEW_EQUALIZER)
+    {
+        spectrum_equalizer_levels(bars);
+        spectrum_draw_columns(draw, &area, bars);
+        return;
+    }
+    if (ui.spectrum_view == SPECTRUM_VIEW_CURVE ||
+        ui.spectrum_view == SPECTRUM_VIEW_MOUNTAIN)
+    {
+        spectrum_equalizer_levels(bars);
+        spectrum_draw_frequency_curve(draw, &area, bars,
+                                      ui.spectrum_view == SPECTRUM_VIEW_MOUNTAIN);
+        return;
+    }
     if (ui.spectrum_view == SPECTRUM_VIEW_BARS)
     {
         spectrum_draw_columns(draw, &area, bars);
@@ -599,7 +769,11 @@ static void spectrum_view_cb(lv_event_t *event)
     (void)event;
     ui.spectrum_view = (ui.spectrum_view + 1U) % SPECTRUM_VIEW_COUNT;
     bool ring = ui.spectrum_view == SPECTRUM_VIEW_RING;
-    static const char *labels[SPECTRUM_VIEW_COUNT] = {"环形频谱", "柱状频谱", "波形频谱"};
+    static const char *labels[SPECTRUM_VIEW_COUNT] =
+    {
+        "环形频谱", "柱状频谱", "波形频谱", "均衡频谱",
+        "曲线频谱", "山脉频谱", "瀑布频谱"
+    };
     lv_label_set_text(ui.spectrum_view_text, labels[ui.spectrum_view]);
     if (ring) lv_obj_clear_flag(ui.record, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(ui.record, LV_OBJ_FLAG_HIDDEN);
@@ -764,6 +938,7 @@ static void refresh_cb(lv_timer_t *timer)
     music_service_snapshot(&snapshot);
     audio_spectrum_snapshot(&ui.spectrum);
     spectrum_update_main_levels(snapshot.state == MUSIC_PLAYING);
+    spectrum_update_waterfall(snapshot.state == MUSIC_PLAYING, snapshot.playback_id);
     /* 官方Demo让封面随低频缩放，当前图标最大放大约20%，保持在唱片中心内。 */
     lv_img_set_zoom(ui.cover, LV_IMG_ZOOM_NONE + ui.spectrum_main[0] / 2U);
     if (snapshot.state == MUSIC_PLAYING)
