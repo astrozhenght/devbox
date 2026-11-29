@@ -51,6 +51,8 @@ typedef struct
     lv_obj_t *volume_overlay;
     lv_obj_t *track_count;
     lv_obj_t *source;
+    lv_obj_t *source_pill;
+    lv_obj_t *source_dot;
     lv_obj_t *spectrum_view_text;
     lv_obj_t *progress;
     lv_timer_t *timer;
@@ -524,9 +526,9 @@ static lv_color_t spectrum_bar_color(unsigned index)
 static void spectrum_draw_columns(lv_draw_ctx_t *draw, const lv_area_t *area,
                                   const uint8_t bars[SPECTRUM_BAR_COUNT])
 {
-    const lv_coord_t side = 12;
+    const lv_coord_t side = 8;
     const lv_coord_t bottom = 12;
-    const lv_coord_t gap = 4;
+    const lv_coord_t gap = 3;
     lv_coord_t content_width = lv_area_get_width(area) - side * 2;
     lv_coord_t bar_width = (content_width - gap * (SPECTRUM_BAR_COUNT - 1U)) /
                            SPECTRUM_BAR_COUNT;
@@ -788,13 +790,8 @@ static void track_play_cb(lv_event_t *event)
 
 static void track_row_create(unsigned track, char *name)
 {
-    char *extension = strrchr(name, '.');
-    const char *format = "";
-    if (extension != NULL)
-    {
-        format = extension + 1;
-        *extension = '\0';
-    }
+    const char *extension = strrchr(name, '.');
+    const char *format = extension != NULL ? extension + 1 : "";
     lv_obj_t *row = lv_btn_create(ui.list);
     lv_obj_set_user_data(row, (void *)(uintptr_t)track);
     lv_obj_set_size(row, lv_pct(100), 64);
@@ -835,6 +832,8 @@ static void track_row_create(unsigned track, char *name)
     lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
     lv_obj_t *title = lv_label_create(info);
     lv_obj_set_width(title, lv_pct(100));
+    /* DOT 模式只有在文字高度超过标签高度时才生成省略号，因此固定为单行高度。 */
+    lv_obj_set_height(title, lv_font_get_line_height(&ui_font_chinese_24_4));
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
     /* 保留斜体字形左侧笔画。 */
     lv_label_set_text_fmt(title, " %s", name);
@@ -948,7 +947,9 @@ static void refresh_cb(lv_timer_t *timer)
     }
     lv_obj_invalidate(ui.disc);
     const char *title = snapshot.title[0] ? snapshot.title : "选择喜欢的音乐";
-    if (strcmp(lv_label_get_text(ui.title) + 1, title) != 0) lv_label_set_text_fmt(ui.title, " %s", title);
+    /* 斜体拉丁字形可能带负左边距，前导空格避免首字母笔画被标签边界裁剪。 */
+    if (strcmp(lv_label_get_text(ui.title) + 1, title) != 0)
+        lv_label_set_text_fmt(ui.title, " %s", title);
     /* 顶栏保留固定提示区域，错误出现时不挤压播放列表。 */
     bool show_error = ui.request_failed || snapshot.state == MUSIC_ERROR ||
                       strstr(snapshot.message, "失败") != NULL;
@@ -987,10 +988,18 @@ static void refresh_cb(lv_timer_t *timer)
     }
     if (snapshot.state == MUSIC_SCANNING) lv_label_set_text(ui.track_count, "扫描中…");
     else lv_label_set_text_fmt(ui.track_count, "共 %u 首", snapshot.count);
-    /* 与下方歌曲名使用相同的前导空格，保持文字左边沿对齐。 */
-    const char *source = snapshot.state == MUSIC_PLAYING ? " 正在播放" :
-                         snapshot.state == MUSIC_PAUSED ? " 已暂停" : " 本地音乐";
+    const char *source = snapshot.state == MUSIC_PLAYING ? "正在播放" :
+                         snapshot.state == MUSIC_PAUSED ? "已暂停" : "本地音乐";
     if (strcmp(lv_label_get_text(ui.source), source) != 0) lv_label_set_text(ui.source, source);
+    lv_color_t source_color = snapshot.state == MUSIC_PLAYING ? lv_color_hex(0x7E57C2) :
+                              snapshot.state == MUSIC_PAUSED ? lv_color_hex(0x69788B) :
+                                                               lv_color_hex(0x2767B2);
+    lv_color_t source_bg = snapshot.state == MUSIC_PLAYING ? lv_color_hex(0xF1ECFA) :
+                           snapshot.state == MUSIC_PAUSED ? lv_color_hex(0xEDF1F6) :
+                                                            lv_color_hex(0xEAF3FE);
+    lv_obj_set_style_text_color(ui.source_pill, source_color, 0);
+    lv_obj_set_style_bg_color(ui.source_pill, source_bg, 0);
+    lv_obj_set_style_bg_color(ui.source_dot, source_color, 0);
     bool has_current = snapshot.title[0] != '\0';
     bool track_changed = has_current && (!ui.list_has_current || ui.list_track != snapshot.track);
     bool version_changed = snapshot.playlist_version != ui.list_version;
@@ -1184,23 +1193,41 @@ void ui_music_create(lv_obj_t *parent)
     lv_obj_set_size(info, lv_pct(54), 160);
     lv_obj_align(info, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(info, 10, 0);
+    lv_obj_set_style_pad_row(info, 11, 0);
     lv_obj_set_flex_align(info, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    ui.source = lv_label_create(info);
-    lv_obj_set_style_text_color(ui.source, lv_color_hex(0x7E57C2), 0);
+    ui.source_pill = lv_obj_create(info);
+    lv_obj_remove_style_all(ui.source_pill);
+    lv_obj_clear_flag(ui.source_pill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(ui.source_pill, 124, 30);
+    lv_obj_set_style_radius(ui.source_pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(ui.source_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui.source_pill, lv_color_hex(0xEAF3FE), 0);
+    lv_obj_set_style_translate_y(ui.source_pill, -12, 0);
+    lv_obj_set_style_pad_hor(ui.source_pill, 10, 0);
+    lv_obj_set_style_pad_column(ui.source_pill, 7, 0);
+    lv_obj_set_flex_flow(ui.source_pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ui.source_pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    ui.source_dot = lv_obj_create(ui.source_pill);
+    lv_obj_remove_style_all(ui.source_dot);
+    lv_obj_set_size(ui.source_dot, 8, 8);
+    lv_obj_set_style_radius(ui.source_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(ui.source_dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(ui.source_dot, lv_color_hex(0x2767B2), 0);
+    ui.source = lv_label_create(ui.source_pill);
+    lv_label_set_text(ui.source, "本地音乐");
     ui.title = lv_label_create(player);
     lv_obj_set_parent(ui.title, info);
     lv_obj_set_width(ui.title, lv_pct(100));
     lv_label_set_long_mode(ui.title, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_label_set_text(ui.title, " ");
     lv_obj_set_style_text_color(ui.title, lv_color_hex(0x243247), 0);
-    lv_obj_t *spectrum_view = lv_btn_create(stage);
+    lv_obj_t *spectrum_view = lv_btn_create(info);
     lv_obj_remove_style_all(spectrum_view);
     lv_obj_set_size(spectrum_view, 112, 32);
-    lv_obj_align(spectrum_view, LV_ALIGN_TOP_RIGHT, -12, 12);
+    lv_obj_set_style_translate_y(spectrum_view, 12, 0);
     lv_obj_set_style_radius(spectrum_view, 8, 0);
     lv_obj_set_style_bg_opa(spectrum_view, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(spectrum_view, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(spectrum_view, lv_color_hex(0xF7FAFF), 0);
     lv_obj_set_style_bg_color(spectrum_view, lv_color_hex(0x2196F3), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(spectrum_view, 1, 0);
     lv_obj_set_style_border_color(spectrum_view, lv_color_hex(0xD7E3F0), 0);
@@ -1209,7 +1236,10 @@ void ui_music_create(lv_obj_t *parent)
     lv_obj_add_event_cb(spectrum_view, spectrum_view_cb, LV_EVENT_CLICKED, NULL);
     ui.spectrum_view_text = lv_label_create(spectrum_view);
     lv_label_set_text(ui.spectrum_view_text, "环形频谱");
-    lv_obj_center(ui.spectrum_view_text);
+    lv_obj_align(ui.spectrum_view_text, LV_ALIGN_LEFT_MID, 10, 0);
+    lv_obj_t *spectrum_view_arrow = lv_label_create(spectrum_view);
+    lv_label_set_text(spectrum_view_arrow, ">");
+    lv_obj_align(spectrum_view_arrow, LV_ALIGN_RIGHT_MID, -8, 0);
     lv_obj_t *controls = lv_obj_create(player);
     lv_obj_remove_style_all(controls);
     lv_obj_set_grid_cell(controls, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 1, 1);
