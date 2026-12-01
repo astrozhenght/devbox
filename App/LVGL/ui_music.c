@@ -11,6 +11,7 @@
 #define SPECTRUM_COLOR_COUNT 5U
 #define SPECTRUM_WATERFALL_ROWS 18U
 #define SPECTRUM_CURVE_POINTS 64U
+#define SPECTRUM_PEAK_HOLD_FRAMES 10U
 #define MUSIC_LIST_PAGE_SIZE 16U
 
 typedef enum
@@ -19,6 +20,7 @@ typedef enum
     SPECTRUM_VIEW_BARS,
     SPECTRUM_VIEW_WAVE,
     SPECTRUM_VIEW_EQUALIZER,
+    SPECTRUM_VIEW_PEAK_HOLD,
     SPECTRUM_VIEW_CURVE,
     SPECTRUM_VIEW_MOUNTAIN,
     SPECTRUM_VIEW_WATERFALL,
@@ -71,11 +73,15 @@ typedef struct
     audio_spectrum_snapshot_t spectrum;
     uint8_t spectrum_main[SPECTRUM_MAIN_BANDS];
     uint8_t spectrum_previous[SPECTRUM_MAIN_BANDS];
+    uint8_t spectrum_peak[SPECTRUM_BAR_COUNT];
+    uint8_t spectrum_peak_hold[SPECTRUM_BAR_COUNT];
     uint8_t spectrum_waterfall[SPECTRUM_WATERFALL_ROWS][SPECTRUM_BAR_COUNT];
     uint32_t spectrum_lane;
     uint32_t spectrum_lane_target;
     uint32_t spectrum_waterfall_frame;
     uint32_t spectrum_waterfall_playback_id;
+    uint32_t spectrum_peak_frame;
+    uint32_t spectrum_peak_playback_id;
     uint8_t spectrum_view;
     bool spectrum_initialized;
     bool spectrum_waterfall_initialized;
@@ -494,6 +500,42 @@ static void spectrum_equalizer_levels(uint8_t bars[SPECTRUM_BAR_COUNT])
     }
 }
 
+/* 峰值上升时立即跟随，保持约 330 ms 后逐帧回落；切歌时清除旧峰值。 */
+static void spectrum_update_peak_hold(bool playing, uint32_t playback_id)
+{
+    uint8_t bars[SPECTRUM_BAR_COUNT];
+    if (playback_id != ui.spectrum_peak_playback_id)
+    {
+        memset(ui.spectrum_peak, 0, sizeof(ui.spectrum_peak));
+        memset(ui.spectrum_peak_hold, 0, sizeof(ui.spectrum_peak_hold));
+        ui.spectrum_peak_playback_id = playback_id;
+        ui.spectrum_peak_frame = 0;
+    }
+    if (!playing || ui.spectrum.frames == ui.spectrum_peak_frame) return;
+
+    spectrum_equalizer_levels(bars);
+    for (unsigned i = 0; i < SPECTRUM_BAR_COUNT; i++)
+    {
+        if (bars[i] >= ui.spectrum_peak[i])
+        {
+            ui.spectrum_peak[i] = bars[i];
+            ui.spectrum_peak_hold[i] = SPECTRUM_PEAK_HOLD_FRAMES;
+        }
+        else if (ui.spectrum_peak_hold[i] > 0U)
+        {
+            ui.spectrum_peak_hold[i]--;
+        }
+        else
+        {
+            unsigned fall = ui.spectrum_peak[i] > bars[i] + 20U ? 3U : 2U;
+            ui.spectrum_peak[i] = ui.spectrum_peak[i] > fall ?
+                                  (uint8_t)(ui.spectrum_peak[i] - fall) : 0U;
+            if (ui.spectrum_peak[i] < bars[i]) ui.spectrum_peak[i] = bars[i];
+        }
+    }
+    ui.spectrum_peak_frame = ui.spectrum.frames;
+}
+
 /* 每个新 FFT 快照追加一行，最新频谱位于底部，历史随时间向上移动。 */
 static void spectrum_update_waterfall(bool playing, uint32_t playback_id)
 {
@@ -546,6 +588,38 @@ static void spectrum_draw_columns(lv_draw_ctx_t *draw, const lv_area_t *area,
         column.bg_color = spectrum_bar_color(i);
         column.bg_opa = bars[i] == 0U ? LV_OPA_20 : LV_OPA_COVER;
         lv_draw_rect(draw, &column, &coords);
+        x += bar_width + gap;
+    }
+}
+
+/* 在实时均衡柱上方绘制独立峰值帽，突出短促鼓点与瞬态高频。 */
+static void spectrum_draw_peak_hold(lv_draw_ctx_t *draw, const lv_area_t *area,
+                                    const uint8_t bars[SPECTRUM_BAR_COUNT])
+{
+    const lv_coord_t side = 8;
+    const lv_coord_t bottom = 12;
+    const lv_coord_t gap = 3;
+    lv_coord_t content_width = lv_area_get_width(area) - side * 2;
+    lv_coord_t bar_width = (content_width - gap * (SPECTRUM_BAR_COUNT - 1U)) /
+                           SPECTRUM_BAR_COUNT;
+    lv_coord_t used_width = bar_width * SPECTRUM_BAR_COUNT +
+                            gap * (SPECTRUM_BAR_COUNT - 1U);
+    lv_coord_t x = area->x1 + side + (content_width - used_width) / 2;
+    lv_coord_t baseline = area->y2 - bottom;
+    lv_draw_rect_dsc_t marker;
+
+    spectrum_draw_columns(draw, area, bars);
+    lv_draw_rect_dsc_init(&marker);
+    marker.radius = LV_RADIUS_CIRCLE;
+    marker.bg_color = lv_color_hex(0xFFB74D);
+    marker.bg_opa = LV_OPA_COVER;
+    for (unsigned i = 0; i < SPECTRUM_BAR_COUNT; i++)
+    {
+        lv_coord_t peak_height = ui.spectrum_peak[i] == 0U ? 4 :
+                                 6 + (lv_coord_t)ui.spectrum_peak[i] * 140 / 100;
+        lv_coord_t y = baseline - peak_height - 3;
+        lv_area_t coords = {x, y, x + bar_width - 1, y + 2};
+        lv_draw_rect(draw, &marker, &coords);
         x += bar_width + gap;
     }
 }
@@ -718,6 +792,12 @@ static void spectrum_draw(lv_event_t *event)
         spectrum_draw_columns(draw, &area, bars);
         return;
     }
+    if (ui.spectrum_view == SPECTRUM_VIEW_PEAK_HOLD)
+    {
+        spectrum_equalizer_levels(bars);
+        spectrum_draw_peak_hold(draw, &area, bars);
+        return;
+    }
     if (ui.spectrum_view == SPECTRUM_VIEW_CURVE ||
         ui.spectrum_view == SPECTRUM_VIEW_MOUNTAIN)
     {
@@ -773,7 +853,7 @@ static void spectrum_view_cb(lv_event_t *event)
     bool ring = ui.spectrum_view == SPECTRUM_VIEW_RING;
     static const char *labels[SPECTRUM_VIEW_COUNT] =
     {
-        "环形频谱", "柱状频谱", "波形频谱", "均衡频谱",
+        "环形频谱", "柱状频谱", "波形频谱", "均衡频谱", "峰值保持",
         "曲线频谱", "山脉频谱", "瀑布频谱"
     };
     lv_label_set_text(ui.spectrum_view_text, labels[ui.spectrum_view]);
@@ -937,6 +1017,7 @@ static void refresh_cb(lv_timer_t *timer)
     music_service_snapshot(&snapshot);
     audio_spectrum_snapshot(&ui.spectrum);
     spectrum_update_main_levels(snapshot.state == MUSIC_PLAYING);
+    spectrum_update_peak_hold(snapshot.state == MUSIC_PLAYING, snapshot.playback_id);
     spectrum_update_waterfall(snapshot.state == MUSIC_PLAYING, snapshot.playback_id);
     /* 官方Demo让封面随低频缩放，当前图标最大放大约20%，保持在唱片中心内。 */
     lv_img_set_zoom(ui.cover, LV_IMG_ZOOM_NONE + ui.spectrum_main[0] / 2U);
