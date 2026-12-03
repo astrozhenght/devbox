@@ -16,12 +16,16 @@ static TickType_t last_api_tick;
 static bool api_sent;
 static char unsolicited[160];
 static char target[256] __attribute__((section(".axisram")));
+static char active_ssid[WIFI_SERVICE_SSID_CAP];
+static char active_password[WIFI_SERVICE_PASSWORD_CAP];
+static bool auto_reconnect = true;
 static bool command(const char *text,uint16_t timeout)
 {
     return bsp_wifi_execute_at_command((const uint8_t*)text,timeout)==BSP_WIFI_OK;
 }
-static bool connect_network(void)
+static bool connect_network(const char *ssid, const char *password)
 {
+    char join_command[128];
     wifi_diagnostics.stage=1;
     if (!command("AT\r\n",500)) {
         /* 上一版固件可能仍处于透传；先满足+++保护时间，再重新探测AT模式。 */
@@ -34,8 +38,11 @@ static bool connect_network(void)
         if(n>=sizeof(wifi_diagnostics.firmware))n=sizeof(wifi_diagnostics.firmware)-1;
         memcpy((void*)wifi_diagnostics.firmware,s,n);wifi_diagnostics.firmware[n]=0;
     }
-    if (!command("AT+CWMODE=1\r\n",1000) ||
-        !command("AT+CWJAP=\"" APP_WIFI_SSID "\",\"" APP_WIFI_PASSWORD "\"\r\n",20000) ||
+    int join_length = snprintf(join_command, sizeof(join_command),
+        "AT+CWJAP=\"%s\",\"%s\"\r\n", ssid, password);
+    if (join_length < 0 || join_length >= sizeof(join_command) ||
+        !command("AT+CWMODE=1\r\n",1000) ||
+        !command(join_command,20000) ||
         !command("AT+CIPMUX=0\r\n",500) || !command("AT+CIPMODE=0\r\n",500)) return false;
     (void)command("AT+CIPDINFO=0\r\n",500);
     /* 固件支持时设置SNI；旧固件不支持该命令仍由SSL连接本身报告结果。 */
@@ -45,6 +52,34 @@ static bool connect_network(void)
     }
     wifi_diagnostics.stage=2;return true;
 }
+static void scan_networks(wifi_service_scan_result_t *result)
+{
+    const char *cursor;
+    memset(result, 0, sizeof(*result));
+    if (!command("AT+CWLAP\r\n", 10000)) return;
+    cursor = bsp_wifi_get_response();
+    while (result->count < WIFI_SERVICE_MAX_NETWORKS &&
+           (cursor = strstr(cursor, "+CWLAP:(")) != NULL)
+    {
+        unsigned security;
+        int rssi;
+        char ssid[WIFI_SERVICE_SSID_CAP] = {0};
+        if (sscanf(cursor, "+CWLAP:(%u,\"%32[^\"]\",%d", &security, ssid, &rssi) == 3)
+        {
+            bool duplicate = false;
+            for (uint8_t i = 0; i < result->count; i++)
+                if (strcmp(result->networks[i].ssid, ssid) == 0) duplicate = true;
+            if (!duplicate)
+            {
+                wifi_service_network_t *network = &result->networks[result->count++];
+                strcpy(network->ssid, ssid);
+                network->rssi = (int16_t)rssi;
+                network->security = security > UINT8_MAX ? UINT8_MAX : (uint8_t)security;
+            }
+        }
+        cursor += 8;
+    }
+}
 static void get_weather(const wifi_service_request_t *request,weather_result_t *result)
 {
     result->request_id=request->request_id;result->endpoint=request->endpoint;
@@ -53,7 +88,7 @@ static void get_weather(const wifi_service_request_t *request,weather_result_t *
         vTaskDelay(pdMS_TO_TICKS(WEATHER_API_INTERVAL_MS)-(TickType_t)(now-last_api_tick));
     last_api_tick=xTaskGetTickCount();api_sent=true;
     int n=snprintf(target,sizeof(target),"/v3/weather/%s.json?key=%s&location=%s&language=zh-Hans&unit=c%s",
-        request->endpoint==WEATHER_CURRENT?"now":"daily",APP_WEATHER_API_KEY,request->location,
+        request->endpoint==WEATHER_CURRENT?"now":"daily",request->api_key,request->location,
         request->endpoint==WEATHER_FORECAST?"&start=0&days=3":"");
     if(n<0 || n>=sizeof(target)){result->status=WEATHER_TOO_LARGE;return;}
     const char *body;size_t length;unsigned http_status;
@@ -87,13 +122,22 @@ static void get_sntp(wifi_service_message_t *message)
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
+static void read_connected_signal(wifi_service_message_t *message)
+{
+    message->rssi_valid = command("AT+CWJAP?\r\n", 1000) &&
+        wifi_service_parse_rssi(bsp_wifi_get_response(), &message->rssi);
+}
+
 static void wifi_task_entry(void *argument)
 {
     (void)argument;
     wifi_service_request_t request;wifi_service_message_t message;
     vTaskDelay(pdMS_TO_TICKS(500));
     bool receiving=bsp_wifi_start_receive()==BSP_WIFI_OK;
+    strncpy(active_ssid, APP_WIFI_SSID, sizeof(active_ssid) - 1U);
+    strncpy(active_password, APP_WIFI_PASSWORD, sizeof(active_password) - 1U);
     TickType_t reconnect_at=0;
+    TickType_t last_signal_tick=0;
     for(;;) {
         if(!wifi_service_dequeue_request(&request)) {
             if(connected) {
@@ -109,23 +153,52 @@ static void wifi_task_entry(void *argument)
                 keep=strlen(unsolicited);
                 if(keep>24)memmove(unsolicited,unsolicited+keep-24,25);
             }
-            if(!connected && (int32_t)(xTaskGetTickCount()-reconnect_at)>=0) {
+            if(auto_reconnect && !connected && (int32_t)(xTaskGetTickCount()-reconnect_at)>=0) {
                 receiving=receiving || bsp_wifi_start_receive()==BSP_WIFI_OK;
-                connected=receiving && connect_network();
+                connected=receiving && connect_network(active_ssid, active_password);
                 unsolicited[0]=0;
                 memset(&message,0,sizeof(message));message.command=WIFI_SERVICE_CMD_CONNECT;
                 message.status=connected?WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
-                message.is_connected=connected;(void)wifi_service_send_message(&message);
+                message.is_connected=connected;
+                if (connected) strcpy(message.ssid, active_ssid);
+                if (connected) read_connected_signal(&message);
+                last_signal_tick=xTaskGetTickCount();
+                (void)wifi_service_send_message(&message);
                 reconnect_at=xTaskGetTickCount()+pdMS_TO_TICKS(30000);
+            }
+            /* 查询由网络任务串行执行，开机连接和空闲期间均不依赖扫描列表。 */
+            if (connected && (TickType_t)(xTaskGetTickCount()-last_signal_tick)>=pdMS_TO_TICKS(10000)) {
+                memset(&message,0,sizeof(message));
+                message.command=WIFI_SERVICE_CMD_SIGNAL;message.is_connected=true;
+                read_connected_signal(&message);
+                last_signal_tick=xTaskGetTickCount();
+                (void)wifi_service_send_message(&message);
             }
             continue;
         }
         memset(&message,0,sizeof(message));message.command=request.command;
         if(request.command==WIFI_SERVICE_CMD_CONNECT) {
-            connected=receiving && connect_network();
+            auto_reconnect=true;
+            connected=receiving && connect_network(active_ssid, active_password);
             unsolicited[0]=0;
             message.status=connected?WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
             reconnect_at=xTaskGetTickCount()+pdMS_TO_TICKS(30000);
+        } else if(request.command==WIFI_SERVICE_CMD_CONNECT_CREDENTIALS) {
+            strncpy(active_ssid, request.ssid, sizeof(active_ssid) - 1U);
+            strncpy(active_password, request.password, sizeof(active_password) - 1U);
+            connected=receiving && connect_network(active_ssid, active_password);
+            auto_reconnect=connected;
+            unsolicited[0]=0;
+            message.status=connected?WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
+        } else if(request.command==WIFI_SERVICE_CMD_DISCONNECT) {
+            auto_reconnect=false;
+            connected=false;
+            message.status=command("AT+CWQAP\r\n", 2000)?
+                WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
+        } else if(request.command==WIFI_SERVICE_CMD_SCAN) {
+            scan_networks(&message.data.scan);
+            message.status=message.data.scan.count > 0U?
+                WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
         } else if(request.command==WIFI_SERVICE_CMD_GET_WEATHER) {
             get_weather(&request,&message.data.weather);
             message.status=message.data.weather.status==WEATHER_OK?WIFI_SERVICE_STATUS_OK:WIFI_SERVICE_STATUS_ERROR;
@@ -134,7 +207,16 @@ static void wifi_task_entry(void *argument)
                 if(!command("AT+CWJAP?\r\n",1000) || !strstr(bsp_wifi_get_response(),"+CWJAP:")) connected=false;
             }
         } else if(request.command==WIFI_SERVICE_CMD_GET_SNTPTIME) get_sntp(&message);
-        message.is_connected=connected;wifi_diagnostics.connected=connected;
+        message.is_connected=connected;
+        if (connected && (request.command==WIFI_SERVICE_CMD_CONNECT ||
+                          request.command==WIFI_SERVICE_CMD_CONNECT_CREDENTIALS)) {
+            read_connected_signal(&message);
+            last_signal_tick=xTaskGetTickCount();
+        }
+        if (connected) strcpy(message.ssid, active_ssid);
+        wifi_diagnostics.connected=connected;
+        if (request.command==WIFI_SERVICE_CMD_CONNECT_CREDENTIALS)
+            memset(request.password,0,sizeof(request.password));
         if(!wifi_service_send_message(&message)) {
             /* UI恢复后服务的60秒请求超时会结束繁忙态，不在这里死循环。 */
             wifi_diagnostics.stage=90;

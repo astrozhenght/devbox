@@ -1,6 +1,7 @@
 #include "weather_service.h"
 #include "weather_config.h"
 #include "wifi_service_port.h"
+#include "settings_service.h"
 #include <string.h>
 
 static weather_snapshot_t snapshot;
@@ -8,6 +9,7 @@ static struct {uint32_t id, deadline, started;unsigned retries;} jobs[2];
 static uint32_t next_id, last_manual;
 static bool manual_sent;
 static uint32_t last_date_check, calendar_date;
+static uint32_t config_version;
 static bool due(uint32_t now,uint32_t time) {return (int32_t)(now-time) >= 0;}
 static uint32_t interval(unsigned i) {return i ? WEATHER_DAILY_INTERVAL_MS : WEATHER_NOW_INTERVAL_MS;}
 static bool enqueue(unsigned i,uint32_t now)
@@ -15,8 +17,10 @@ static bool enqueue(unsigned i,uint32_t now)
     wifi_service_request_t r = {0};
     r.command = WIFI_SERVICE_CMD_GET_WEATHER;r.endpoint = i ? WEATHER_FORECAST : WEATHER_CURRENT;
     r.request_id = ++next_id;if (!r.request_id) r.request_id = ++next_id;
-    if(sizeof(WEATHER_LOCATION)>sizeof(r.location))return false;
-    memcpy(r.location,WEATHER_LOCATION,sizeof(WEATHER_LOCATION));
+    settings_weather_t config;
+    settings_service_get_weather(&config);
+    memcpy(r.location,config.location,sizeof(r.location));
+    memcpy(r.api_key,config.api_key,sizeof(r.api_key));
     if (!wifi_service_enqueue_request(&r)) return false;
     jobs[i].id = r.request_id;jobs[i].started = now;
     snapshot.pending |= r.endpoint;snapshot.version++;return true;
@@ -26,6 +30,7 @@ void weather_service_init(void)
     memset(&snapshot,0,sizeof(snapshot));memset(jobs,0,sizeof(jobs));
     next_id = 0;manual_sent = false;last_manual = 0;
     last_date_check=0;calendar_date=0;
+    config_version=0;
 }
 const weather_snapshot_t *weather_service_get_snapshot(void) {return &snapshot;}
 void weather_service_set_connected(bool connected,uint32_t now)
@@ -55,6 +60,15 @@ void weather_service_accept_result(const weather_result_t *r,uint32_t now)
 }
 void weather_service_poll(uint32_t now)
 {
+    settings_weather_t config;
+    settings_service_get_weather(&config);
+    if (config.version != config_version) {
+        config_version = config.version;
+        /* 清除旧城市缓存和在途请求编号，迟到的旧结果不会覆盖新设置。 */
+        snapshot.pending=0;snapshot.current_valid=false;snapshot.forecast_valid=false;
+        for(unsigned i=0;i<2;i++){jobs[i].id=0;jobs[i].deadline=now;jobs[i].retries=0;}
+        snapshot.version++;
+    }
     if((uint32_t)(now-last_date_check)>=1000U) {
         last_date_check=now;time_service_datetime_t time={0};
         if(time_service_get_datetime(&time) && time.year>=1970 && time.year<=2099 &&

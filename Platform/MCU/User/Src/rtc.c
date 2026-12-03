@@ -150,4 +150,23 @@ bool platform_rtc_mark_init(void)
     return (HAL_RTCEx_BKUPRead(&hrtc, RTC_BKP_DR0) == RTC_BACKUP_MAGIC);
 }
 
+uint32_t platform_rtc_backup_read(uint32_t register_index)
+{
+    if (register_index >= 32U)
+    {
+        return 0U;
+    }
+    return HAL_RTCEx_BKUPRead(&hrtc, register_index);
+}
+
+bool platform_rtc_backup_write(uint32_t register_index, uint32_t value)
+{
+    if (register_index >= 32U)
+    {
+        return false;
+    }
+    HAL_RTCEx_BKUPWrite(&hrtc, register_index, value);
+    return HAL_RTCEx_BKUPRead(&hrtc, register_index) == value;
+}
+
 /* USER CODE END 1 */

@@ -30,6 +30,10 @@
          ((format) == PLATFORM_LTDC_PIXEL_FORMAT_ARGB8888) ? 4U : 2U)
 #define LCD_BACKLIGHT_PORT              GPIOH
 #define LCD_BACKLIGHT_PIN               GPIO_PIN_6
+#define LCD_BACKLIGHT_TIMER             TIM12
+#define LCD_BACKLIGHT_TIMER_CHANNEL     TIM_CHANNEL_1
+#define LCD_BACKLIGHT_PWM_FREQUENCY_HZ  20000U
+#define LCD_BACKLIGHT_PWM_PERIOD        999U
 
 // LCD 绘图上下文，仅供本文件内部使用
 typedef struct
@@ -53,6 +57,9 @@ static bsp_lcd_context_t lcd_context = {
     .number_fill_mode = BSP_LCD_NUMBER_FILL_SPACE,
 };
 
+static TIM_HandleTypeDef backlight_timer;
+static uint8_t backlight_brightness;
+
 // LCD 面板与 LTDC 的固定硬件配置，初始化后保持只读
 static const platform_ltdc_config_t ltdc_config = {
     .width = LCD_WIDTH,
@@ -68,30 +75,68 @@ static const platform_ltdc_config_t ltdc_config = {
 };
 
 // 内部函数声明
-static void bsp_lcd_backlight_init(void);
+static bool bsp_lcd_backlight_init(void);
 
 
 // GPIOH6作为LCD背光控制引脚，低电平关闭背光，高电平开启背光
-static void bsp_lcd_backlight_init(void)
+static bool bsp_lcd_backlight_init(void)
 {
     GPIO_InitTypeDef gpio_init = {0};
+    TIM_OC_InitTypeDef pwm_config = {0};
+    RCC_ClkInitTypeDef clock_config = {0};
+    uint32_t flash_latency;
+    uint32_t timer_clock;
 
     __HAL_RCC_GPIOH_CLK_ENABLE();
+    __HAL_RCC_TIM12_CLK_ENABLE();
 
     gpio_init.Pin   = LCD_BACKLIGHT_PIN;
-    gpio_init.Mode  = GPIO_MODE_OUTPUT_PP;
+    gpio_init.Mode  = GPIO_MODE_AF_PP;
     gpio_init.Pull  = GPIO_NOPULL;
-    gpio_init.Speed = GPIO_SPEED_FREQ_LOW;
+    gpio_init.Speed = GPIO_SPEED_FREQ_HIGH;
+    gpio_init.Alternate = GPIO_AF2_TIM12;
     HAL_GPIO_Init(LCD_BACKLIGHT_PORT, &gpio_init);
 
-    bsp_lcd_set_backlight(false); // 默认关闭背光，初始化LTDC之后再开启
+    HAL_RCC_GetClockConfig(&clock_config, &flash_latency);
+    timer_clock = HAL_RCC_GetPCLK1Freq();
+    if (clock_config.APB1CLKDivider != RCC_APB1_DIV1)
+    {
+        timer_clock *= 2U;
+    }
+
+    backlight_timer.Instance = LCD_BACKLIGHT_TIMER;
+    backlight_timer.Init.Prescaler =
+        timer_clock / (LCD_BACKLIGHT_PWM_FREQUENCY_HZ * (LCD_BACKLIGHT_PWM_PERIOD + 1U)) - 1U;
+    backlight_timer.Init.CounterMode = TIM_COUNTERMODE_UP;
+    backlight_timer.Init.Period = LCD_BACKLIGHT_PWM_PERIOD;
+    backlight_timer.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    backlight_timer.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    if (HAL_TIM_PWM_Init(&backlight_timer) != HAL_OK)
+    {
+        return false;
+    }
+
+    pwm_config.OCMode = TIM_OCMODE_PWM1;
+    pwm_config.Pulse = 0U;
+    pwm_config.OCPolarity = TIM_OCPOLARITY_HIGH;
+    pwm_config.OCFastMode = TIM_OCFAST_DISABLE;
+    if (HAL_TIM_PWM_ConfigChannel(&backlight_timer, &pwm_config,
+                                  LCD_BACKLIGHT_TIMER_CHANNEL) != HAL_OK ||
+        HAL_TIM_PWM_Start(&backlight_timer, LCD_BACKLIGHT_TIMER_CHANNEL) != HAL_OK)
+    {
+        return false;
+    }
+    return true;
 }
 
 bsp_status_t bsp_lcd_init(void)
 {
     HAL_StatusTypeDef status;
 
-    bsp_lcd_backlight_init(); // 关闭背光
+    if (!bsp_lcd_backlight_init())
+    {
+        return BSP_ERROR;
+    }
     status = platform_ltdc_init(&ltdc_config);
     platform_dma2d_init();
 
@@ -111,7 +156,26 @@ bsp_status_t bsp_lcd_init(void)
 // 设置LCD背光，enabled为true表示开启背光，false表示关闭背光
 void bsp_lcd_set_backlight(bool enabled)
 {
-    HAL_GPIO_WritePin(LCD_BACKLIGHT_PORT, LCD_BACKLIGHT_PIN, (enabled ? GPIO_PIN_SET : GPIO_PIN_RESET));
+    (void)bsp_lcd_set_brightness(enabled ? 100U : 0U);
+}
+
+bool bsp_lcd_set_brightness(uint8_t percent)
+{
+    uint32_t pulse;
+
+    if (percent > 100U || backlight_timer.Instance != LCD_BACKLIGHT_TIMER)
+    {
+        return false;
+    }
+    pulse = ((LCD_BACKLIGHT_PWM_PERIOD + 1U) * percent) / 100U;
+    __HAL_TIM_SET_COMPARE(&backlight_timer, LCD_BACKLIGHT_TIMER_CHANNEL, pulse);
+    backlight_brightness = percent;
+    return true;
+}
+
+uint8_t bsp_lcd_get_brightness(void)
+{
+    return backlight_brightness;
 }
 
 /***************************************************************************************************************

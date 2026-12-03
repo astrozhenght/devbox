@@ -12,6 +12,7 @@
 #include "bsp_board.h"
 #include "sdram.h"
 #include "app_tasks.h"
+#include "settings_service.h"
 
 void SystemClock_Config(void);
 static void MPU_Config(void);
@@ -40,6 +41,8 @@ int main(void)
     lv_init();
     lv_port_disp_init();
     lv_port_indev_init();
+
+    settings_service_init();
 
     // 创建主界面
     ui_home_create(lv_scr_act());

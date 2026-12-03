@@ -3,6 +3,7 @@
 #include "bsp_vs1053.h"
 #include "music_audio.h"
 #include "audio_spectrum_service.h"
+#include "settings_service.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -224,7 +225,9 @@ static void music_entry(void *argument)
     TickType_t last_clock = 0;
     TickType_t last_send = 0;
     uint32_t seek_base = 0;
-    state.volume = 50;
+    settings_snapshot_t settings;
+    settings_service_get_snapshot(&settings);
+    state.volume = settings.volume;
     state.state = MUSIC_IDLE;
     strcpy(state.message, MUSIC_HARDWARE_CONFIRMED ? "请选择曲目" : "模块接线待确认");
     publish();

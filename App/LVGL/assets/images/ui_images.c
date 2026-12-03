@@ -2,6 +2,15 @@
 
 #define UI_WEATHER_IMG_CODE_MAX    38U
 
+/* 状态栏和设置页共用强度分界，无法获取 RSSI 时使用断开图片。 */
+const lv_img_dsc_t *ui_wifi_img_get(bool rssi_valid, int16_t rssi)
+{
+    if (!rssi_valid || rssi >= 0) return &ui_img_wifi_off;
+    if (rssi >= -55) return &ui_img_wifi_full;
+    if (rssi >= -67) return &ui_img_wifi_strong;
+    return &ui_img_wifi_medium;
+}
+
 LV_IMG_DECLARE(ui_img_weather_c0);
 LV_IMG_DECLARE(ui_img_weather_c1);
 LV_IMG_DECLARE(ui_img_weather_c2);

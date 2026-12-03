@@ -63,3 +63,13 @@ bool bsp_rtc_mark_init(void)
 {
     return platform_rtc_mark_init();
 }
+
+uint32_t bsp_rtc_backup_read(uint32_t register_index)
+{
+    return platform_rtc_backup_read(register_index);
+}
+
+bool bsp_rtc_backup_write(uint32_t register_index, uint32_t value)
+{
+    return platform_rtc_backup_write(register_index, value);
+}

@@ -33,6 +33,8 @@ bool bsp_rtc_require_init(void);
 
 // 写RTC初始化完成标志
 bool bsp_rtc_mark_init(void);
+uint32_t bsp_rtc_backup_read(uint32_t register_index);
+bool bsp_rtc_backup_write(uint32_t register_index, uint32_t value);
 
 
 #ifdef __cplusplus

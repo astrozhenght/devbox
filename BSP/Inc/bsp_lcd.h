@@ -63,6 +63,8 @@ typedef enum {
 
 bsp_status_t bsp_lcd_init(void);
 void bsp_lcd_set_backlight(bool enabled);
+bool bsp_lcd_set_brightness(uint8_t percent);
+uint8_t bsp_lcd_get_brightness(void);
 void bsp_lcd_set_draw_color(uint32_t color);  // 设置画笔颜色
 void bsp_lcd_set_background_color(uint32_t color);  // 设置背景颜色
 void bsp_lcd_set_orientation(bsp_lcd_orientation_t orientation);  // 设置显示方向

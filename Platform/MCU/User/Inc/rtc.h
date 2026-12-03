@@ -42,6 +42,8 @@ HAL_StatusTypeDef platform_rtc_get_datetime(RTC_TimeTypeDef *time, RTC_DateTypeD
 HAL_StatusTypeDef platform_rtc_set_datetime(RTC_TimeTypeDef *time, RTC_DateTypeDef *date);
 bool platform_rtc_require_init(void); // 判断RTC是否需要初始化
 bool platform_rtc_mark_init(void);    // 写入并验证RTC初始化完成标志
+uint32_t platform_rtc_backup_read(uint32_t register_index);
+bool platform_rtc_backup_write(uint32_t register_index, uint32_t value);
 /* USER CODE BEGIN Prototypes */
 
 /* USER CODE END Prototypes */

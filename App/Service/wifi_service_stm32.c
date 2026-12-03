@@ -19,6 +19,7 @@ static uint8_t message_memory[4*sizeof(wifi_service_message_t)] __attribute__((s
 static weather_http_t http __attribute__((section(".axisram")));
 static char http_request[512] __attribute__((section(".axisram")));
 volatile wifi_service_diagnostics_t wifi_diagnostics;
+static wifi_service_snapshot_t wifi_snapshot;
 
 // SNTP的月份定义
 static const char *month_table[] = {
@@ -109,6 +110,82 @@ bool wifi_service_enqueue_command(uint8_t command)
     wifi_service_request_t request = {0}; request.command = (wifi_service_command_t)command;
     return wifi_service_enqueue_request(&request);
 }
+static bool wifi_service_text_valid(const char *text, size_t capacity)
+{
+    size_t length;
+    if (text == NULL) return false;
+    length = strlen(text);
+    return length > 0U && length < capacity && strchr(text, '"') == NULL &&
+           strchr(text, '\\') == NULL;
+}
+bool wifi_service_parse_rssi(const char *response, int16_t *rssi)
+{
+    if (response == NULL || rssi == NULL) return false;
+    const char *p = strstr(response, "+CWJAP:");
+    if (p == NULL) p = strstr(response, "+CWJAP_CUR:");
+    if (p == NULL) return false;
+    p = strchr(p, ':') + 1;
+    /* 跳过两个带引号的字段，SSID 中的逗号和转义引号不作为分隔符。 */
+    for (unsigned field = 0; field < 2; field++) {
+        while (*p == ' ') p++;
+        if (*p++ != '"') return false;
+        while (*p && *p != '"') {
+            if (*p == '\\' && p[1]) p++;
+            p++;
+        }
+        if (!*p || p[1] != ',') return false;
+        p += 2;
+    }
+    int channel, value;
+    if (sscanf(p, "%d,%d", &channel, &value) != 2 || value >= 0 || value < -127)
+        return false;
+    *rssi = (int16_t)value;
+    return true;
+}
+
+bool wifi_service_request_scan(void)
+{
+    if (!wifi_service_enqueue_command(WIFI_SERVICE_CMD_SCAN)) return false;
+    wifi_snapshot.busy = true;
+    wifi_snapshot.version++;
+    return true;
+}
+bool wifi_service_request_connect(const char *ssid, const char *password)
+{
+    wifi_service_request_t request = {0};
+    if (!wifi_service_text_valid(ssid, sizeof(request.ssid)) || password == NULL ||
+        strlen(password) >= sizeof(request.password) || strchr(password, '"') != NULL ||
+        strchr(password, '\\') != NULL) return false;
+    request.command = WIFI_SERVICE_CMD_CONNECT_CREDENTIALS;
+    strcpy(request.ssid, ssid);
+    strcpy(request.password, password);
+    if (!wifi_service_enqueue_request(&request)) return false;
+    wifi_snapshot.busy = true;
+    wifi_snapshot.version++;
+    return true;
+}
+bool wifi_service_request_disconnect(void)
+{
+    if (!wifi_service_enqueue_command(WIFI_SERVICE_CMD_DISCONNECT)) return false;
+    wifi_snapshot.busy = true;
+    wifi_snapshot.version++;
+    return true;
+}
+void wifi_service_get_snapshot(wifi_service_snapshot_t *snapshot)
+{
+    if (snapshot != NULL) *snapshot = wifi_snapshot;
+}
+const char *wifi_service_status_text(wifi_service_status_t status)
+{
+    switch (status)
+    {
+        case WIFI_SERVICE_STATUS_OK: return "操作成功";
+        case WIFI_SERVICE_STATUS_NO_MEMORY: return "内存不足";
+        case WIFI_SERVICE_STATUS_WEATHER_PARSE_ERROR: return "天气数据错误";
+        case WIFI_SERVICE_STATUS_INVALID_SNTP_TIME: return "网络时间无效";
+        default: return "操作失败";
+    }
+}
 bool wifi_service_dequeue_request(wifi_service_request_t *request)
 {
     return request && xQueueReceive(wifi_command_queue,request,pdMS_TO_TICKS(50)) == pdPASS;
@@ -131,12 +208,43 @@ void wifi_service_dispatch_messages(uint32_t now_ms)
 {
     wifi_service_message_t message;
     for (unsigned i = 0; i < 4 && xQueueReceive(wifi_message_queue,&message,0) == pdPASS; i++) {
+        if (!message.is_connected) {
+            if (wifi_snapshot.rssi_valid) wifi_snapshot.version++;
+            wifi_snapshot.rssi_valid = false;
+        } else if (message.command == WIFI_SERVICE_CMD_SIGNAL ||
+                   message.command == WIFI_SERVICE_CMD_CONNECT ||
+                   message.command == WIFI_SERVICE_CMD_CONNECT_CREDENTIALS) {
+            if (wifi_snapshot.rssi_valid != message.rssi_valid ||
+                (message.rssi_valid && wifi_snapshot.rssi != message.rssi))
+                wifi_snapshot.version++;
+            wifi_snapshot.rssi_valid = message.rssi_valid;
+            wifi_snapshot.rssi = message.rssi;
+        }
+        if (wifi_snapshot.connected != message.is_connected) {
+            wifi_snapshot.connected = message.is_connected;
+            if (!message.is_connected) wifi_snapshot.ssid[0] = '\0';
+            wifi_snapshot.version++;
+        }
         if (message.command == WIFI_SERVICE_CMD_GET_WEATHER) {
             weather_service_set_connected(message.is_connected,now_ms);
             weather_service_accept_result(&message.data.weather,now_ms);
-        } else if (message.command == WIFI_SERVICE_CMD_CONNECT)
-            weather_service_set_connected(message.status == WIFI_SERVICE_STATUS_OK,now_ms);
-        else if (message.command == WIFI_SERVICE_CMD_GET_SNTPTIME && message.status == WIFI_SERVICE_STATUS_OK) {
+        } else if (message.command == WIFI_SERVICE_CMD_CONNECT ||
+                   message.command == WIFI_SERVICE_CMD_CONNECT_CREDENTIALS ||
+                   message.command == WIFI_SERVICE_CMD_DISCONNECT) {
+            weather_service_set_connected(message.is_connected,now_ms);
+            wifi_snapshot.connected = message.is_connected;
+            wifi_snapshot.busy = false;
+            wifi_snapshot.status = message.status;
+            strncpy(wifi_snapshot.ssid, message.ssid, sizeof(wifi_snapshot.ssid) - 1U);
+            wifi_snapshot.ssid[sizeof(wifi_snapshot.ssid) - 1U] = '\0';
+            wifi_snapshot.version++;
+        } else if (message.command == WIFI_SERVICE_CMD_SCAN) {
+            wifi_snapshot.busy = false;
+            wifi_snapshot.status = message.status;
+            if (message.status == WIFI_SERVICE_STATUS_OK)
+                wifi_snapshot.scan = message.data.scan;
+            wifi_snapshot.version++;
+        } else if (message.command == WIFI_SERVICE_CMD_GET_SNTPTIME && message.status == WIFI_SERVICE_STATUS_OK) {
             time_service_datetime_t time = {0};
             if (time_service_parse_sntp_response(message.data.sntp_time,&time) && time.year >= 2000 && time.year <= 2099)
                 (void)time_service_set_datetime(&time);

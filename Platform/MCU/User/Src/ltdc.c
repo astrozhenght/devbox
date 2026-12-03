@@ -82,12 +82,7 @@ void HAL_LTDC_MspInit(LTDC_HandleTypeDef *hltdc)
         GPIO_InitStruct.Alternate = GPIO_AF9_LTDC;
         HAL_GPIO_Init(GPIOH, &GPIO_InitStruct);
 
-        GPIO_InitStruct.Pin = GPIO_PIN_6;                    // 背光引脚
-        GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;          // 推挽输出模式
-        GPIO_InitStruct.Pull = GPIO_NOPULL;                  // 无上下拉
-        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;         // 速度等级低
-        HAL_GPIO_Init(GPIOH, &GPIO_InitStruct); // 初始化
-        HAL_GPIO_WritePin(GPIOH, GPIO_PIN_6, GPIO_PIN_RESET);// 关闭背光
+        /* PH6 背光由 BSP LCD 的 TIM12_CH1 PWM 独占配置。 */
     }
 }
 

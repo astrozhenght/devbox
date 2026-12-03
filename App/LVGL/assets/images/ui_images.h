@@ -2,6 +2,7 @@
 #define UI_IMAGES_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "lvgl.h"
 
 #ifdef __cplusplus
@@ -20,6 +21,11 @@ LV_IMG_DECLARE(ui_img_music_repeat_one);
 LV_IMG_DECLARE(ui_img_music_volume_cross);
 LV_IMG_DECLARE(ui_img_music_volume_high);
 LV_IMG_DECLARE(ui_img_icon_setting);
+LV_IMG_DECLARE(ui_img_wifi_full);
+LV_IMG_DECLARE(ui_img_wifi_strong);
+LV_IMG_DECLARE(ui_img_wifi_medium);
+LV_IMG_DECLARE(ui_img_wifi_off);
+const lv_img_dsc_t *ui_wifi_img_get(bool rssi_valid, int16_t rssi);
 LV_IMG_DECLARE(ui_img_icon_uart);
 LV_IMG_DECLARE(ui_img_icon_weather);
 LV_IMG_DECLARE(ui_img_icon_calendar);

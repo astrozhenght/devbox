@@ -10,6 +10,8 @@
 #include "ui_daplink.h"
 #include "ui_pc_monitor.h"
 #include "ui_music.h"
+#include "ui_settings.h"
+#include "ui_quick_panel.h"
 #include "system_monitor.h"
 #include "ui_images.h"
 #include "ui_fonts.h"
@@ -56,7 +58,7 @@ static const ui_home_app_descriptor_t app_descriptors[APP_COUNT] =
 {
     [APP_UART_TERMINAL] = {"串口助手",     "UART",  &ui_img_icon_uart,     true,  0, 0},
     [APP_FILE_MANAGER]  = {"文件管理",     "FILE",  &ui_img_icon_filemanager, true,  1, 0},
-    [APP_SETTINGS]      = {"设置",         "SET",   &ui_img_icon_setting,  false, 5, 0},
+    [APP_SETTINGS]      = {"设置",         "SET",   &ui_img_icon_setting,  true,  5, 0},
     [APP_MUSIC]         = {"音乐",         "MUSIC", &ui_img_icon_music,    true, 0, 1},
     [APP_DAPLINK]       = {"DAP Link",     "DAP",   &ui_img_icon_daplink,  true,  1, 1},
     [APP_WEATHER]       = {"天气",         "WEA",   &ui_img_icon_weather,  true,  2, 0},
@@ -78,6 +80,9 @@ typedef struct
 {
     lv_obj_t* root_obj;                   // 一级根对象
     lv_obj_t* system_status_bar;          // 二级状态栏
+    lv_obj_t *status_bar_touch_area;      // 覆盖屏幕顶部边缘的透明下拉触摸区
+    lv_point_t pull_start;
+    bool pulling;
     lv_obj_t* datetime_weather;           // 二级时间和天气面板
     lv_obj_t* app_launcher;               // 二级应用启动器
     lv_obj_t* status_bar_cpu_usage_label; // 三级
@@ -116,6 +121,44 @@ static lv_obj_t *ui_home_create_status_divider(lv_obj_t *parent);
 static void ui_home_configure_layout(void);
 static void ui_home_style_card(lv_obj_t *card);
 static void ui_home_update_system_monitor(void);
+static void ui_home_update_wifi_icon(void)
+{
+    wifi_service_snapshot_t wifi;
+    wifi_service_get_snapshot(&wifi);
+    lv_obj_set_style_text_color(home_context.status_bar_wifi_icon,
+        lv_color_hex(wifi.connected ? HOME_UI_PRIMARY_BLUE : 0xA5AFBC), 0);
+}
+static void ui_home_status_bar_event_cb(lv_event_t *event);
+
+static void ui_home_status_bar_event_cb(lv_event_t *event)
+{
+    lv_indev_t *input = lv_indev_get_act();
+    if (input == NULL) return;
+    lv_event_code_t code = lv_event_get_code(event);
+    lv_point_t point;
+    lv_indev_get_point(input, &point);
+    if (code == LV_EVENT_PRESSED) {
+        home_context.pull_start = point;
+        home_context.pulling = false;
+    } else if (code == LV_EVENT_PRESSING) {
+        lv_coord_t dy = point.y - home_context.pull_start.y;
+        lv_coord_t dx = point.x - home_context.pull_start.x;
+        /* 累计位移判定，无需快速甩动；首个有效触点从顶部区域开始即可。 */
+        if (!home_context.pulling && dy > 6 && dy > LV_ABS(dx))
+            home_context.pulling = ui_quick_panel_drag_begin(lv_scr_act());
+        if (home_context.pulling) ui_quick_panel_drag_update(dy);
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (home_context.pulling) ui_quick_panel_drag_end();
+        home_context.pulling = false;
+    }
+}
+
+static void ui_home_touch_area_deleted(lv_event_t *event)
+{
+    (void)event;
+    lv_obj_del(home_context.status_bar_touch_area);
+    home_context.status_bar_touch_area = NULL;
+}
 
 static lv_obj_t *ui_home_create_status_divider(lv_obj_t *parent)
 {
@@ -141,7 +184,9 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
     time_service_get_datetime(&datetime); // 从RTC读取日期和时间
 
     home_context.system_status_bar = lv_obj_create(parent);
-    lv_obj_clear_flag(home_context.system_status_bar, LV_OBJ_FLAG_SCROLLABLE);
+    /* 手势必须停在状态栏，否则 LVGL 会直接交给更上层的根对象。 */
+    lv_obj_clear_flag(home_context.system_status_bar,
+                      LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_opa(home_context.system_status_bar, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(home_context.system_status_bar, 0, 0);
     lv_obj_set_style_radius(home_context.system_status_bar, 0, 0);
@@ -150,6 +195,23 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
     lv_obj_set_style_pad_right(home_context.system_status_bar, 0, 0);
     lv_obj_set_style_pad_ver(home_context.system_status_bar, 0, 0);
     lv_obj_set_style_pad_column(home_context.system_status_bar, 6, 0);
+    lv_obj_add_flag(home_context.system_status_bar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_add_event_cb(home_context.system_status_bar,
+                        ui_home_status_bar_event_cb, LV_EVENT_ALL, NULL);
+
+    /* 状态栏有 8px 页面边距；独立触摸区覆盖 y=0..37，且不遮挡 App 顶栏。 */
+    home_context.status_bar_touch_area = lv_obj_create(lv_scr_act());
+    lv_obj_remove_style_all(home_context.status_bar_touch_area);
+    lv_obj_set_size(home_context.status_bar_touch_area, lv_pct(100), 38);
+    lv_obj_set_pos(home_context.status_bar_touch_area, 0, 0);
+    lv_obj_clear_flag(home_context.status_bar_touch_area,
+                      LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(home_context.status_bar_touch_area,
+                    LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_FLOATING);
+    lv_obj_add_event_cb(home_context.status_bar_touch_area,
+                        ui_home_status_bar_event_cb, LV_EVENT_ALL, NULL);
+    lv_obj_add_event_cb(home_context.system_status_bar,
+                        ui_home_touch_area_deleted, LV_EVENT_DELETE, NULL);
 
     home_context.status_bar_cpu_usage_label = lv_label_create(home_context.system_status_bar);
     lv_obj_set_style_text_font(home_context.status_bar_cpu_usage_label, &ui_font_chinese_24_4, 0);
@@ -184,8 +246,9 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
 
     home_context.status_bar_wifi_icon = lv_label_create(home_context.system_status_bar);
     lv_obj_set_style_text_font(home_context.status_bar_wifi_icon, &ui_font_chinese_24_4, 0);
-    lv_obj_set_style_text_color(home_context.status_bar_wifi_icon, lv_palette_main(LV_PALETTE_BLUE), 0);
     lv_label_set_text(home_context.status_bar_wifi_icon, LV_SYMBOL_WIFI);
+    /* 字符图标以蓝色/灰色表示连接状态，创建时即同步。 */
+    ui_home_update_wifi_icon();
 
     home_context.status_bar_time_label = lv_label_create(home_context.system_status_bar);
     lv_obj_set_style_text_font(home_context.status_bar_time_label, &ui_font_chinese_24_4, 0);
@@ -799,6 +862,10 @@ static void ui_home_app_click_event_cb(lv_event_t *event)
     {
         ui_file_manager_create(lv_scr_act());
     }
+    else if (target == home_context.app_items[APP_SETTINGS].button_icon)
+    {
+        ui_settings_create(lv_scr_act());
+    }
     else if (target == home_context.app_items[APP_DAPLINK].button_icon)
     {
         ui_daplink_create(lv_scr_act());
@@ -849,6 +916,7 @@ static void ui_home_refresh_timer_cb(lv_timer_t* t)
 {
     LV_UNUSED(t);
     ui_home_update_system_monitor();
+    ui_home_update_wifi_icon();
     static uint32_t last_time_year   = 0xFF;  // 年
     static uint8_t  last_time_month  = 0xFF;  // 月
     static uint8_t  last_time_day    = 0xFF;  // 日
@@ -905,8 +973,6 @@ static void ui_home_refresh_timer_cb(lv_timer_t* t)
             lv_label_set_text(home_context.tw_weather_text_label, weather->current.text);
             ui_home_set_weather_icon(weather->current.code);
         }
-        lv_obj_set_style_text_color(home_context.status_bar_wifi_icon,
-            weather->connected ? lv_palette_main(LV_PALETTE_BLUE) : lv_color_hex(0xA5AFBC), 0);
     }
 
 }

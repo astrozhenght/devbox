@@ -395,6 +395,16 @@
               <FilePath>..\..\App\LVGL\ui_home.c</FilePath>
             </File>
             <File>
+              <FileName>ui_settings.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\ui_settings.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_quick_panel.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\ui_quick_panel.c</FilePath>
+            </File>
+            <File>
               <FileName>ui_uart_terminal.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\ui_uart_terminal.c</FilePath>
@@ -508,6 +518,26 @@
               <FileName>ui_img_icon_music.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\assets\images\ui_img_icon_music.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wifi_full.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\ui_img_wifi_full.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wifi_strong.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\ui_img_wifi_strong.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wifi_medium.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\ui_img_wifi_medium.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wifi_off.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\ui_img_wifi_off.c</FilePath>
             </File>
             <File>
               <FileName>ui_img_music_shuffle.c</FileName>
@@ -813,6 +843,11 @@
               <FileName>system_monitor.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\Service\system_monitor.c</FilePath>
+            </File>
+            <File>
+              <FileName>settings_service.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Service\settings_service.c</FilePath>
             </File>
             <File>
               <FileName>pc_monitor_service.c</FileName>

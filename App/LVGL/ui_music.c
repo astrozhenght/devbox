@@ -1,5 +1,6 @@
 #include "ui_music.h"
 #include "music_service.h"
+#include "settings_service.h"
 #include "audio_spectrum_service.h"
 #include "ui_fonts.h"
 #include "ui_images.h"
@@ -87,8 +88,6 @@ typedef struct
     bool spectrum_waterfall_initialized;
 } music_ui_t;
 static music_ui_t ui;
-/* 退出播放器页面后仍保留可恢复的音量。 */
-static uint8_t last_audible_volume = 50;
 
 static lv_obj_t *panel(lv_obj_t *parent)
 {
@@ -262,7 +261,6 @@ static void volume_update_widgets(uint8_t volume)
 {
     bool was_muted = ui.volume_value == 0;
     ui.volume_value = volume > 100 ? 100 : volume;
-    if (ui.volume_value != 0) last_audible_volume = ui.volume_value;
     if (was_muted != (ui.volume_value == 0))
     {
         const lv_img_dsc_t *image = volume_image_get(ui.volume_value);
@@ -279,7 +277,7 @@ static void volume_update_widgets(uint8_t volume)
 /* 更新界面并把新音量提交给音乐服务。 */
 static void volume_request(uint8_t volume)
 {
-    ui.request_failed = !music_service_command(MUSIC_VOLUME, volume);
+    ui.request_failed = !settings_service_set_volume(volume);
     if (!ui.request_failed) volume_update_widgets(volume);
 }
 
@@ -288,10 +286,23 @@ static void volume_cb(lv_event_t *event)
     volume_request((uint8_t)lv_slider_get_value(lv_event_get_target(event)));
 }
 
+static void volume_save_cb(lv_event_t *event)
+{
+    (void)event;
+    (void)settings_service_save();
+}
+
 static void volume_toggle_cb(lv_event_t *event)
 {
     (void)event;
-    volume_request(ui.volume_value == 0 ? last_audible_volume : 0);
+    ui.request_failed = !settings_service_toggle_mute();
+    if (!ui.request_failed)
+    {
+        settings_snapshot_t settings;
+        settings_service_get_snapshot(&settings);
+        volume_update_widgets(settings.volume);
+        (void)settings_service_save();
+    }
 }
 
 static void volume_overlay_cb(lv_event_t *event)
@@ -355,6 +366,8 @@ static void volume_popup_cb(lv_event_t *event)
     lv_slider_set_range(ui.volume, 0, 100);
     lv_slider_set_value(ui.volume, ui.volume_value, LV_ANIM_OFF);
     lv_obj_add_event_cb(ui.volume, volume_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(ui.volume, volume_save_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(ui.volume, volume_save_cb, LV_EVENT_PRESS_LOST, NULL);
     ui.volume_text = lv_label_create(popup);
     lv_label_set_text_fmt(ui.volume_text, "%u%%", ui.volume_value);
     lv_obj_align(ui.volume_text, LV_ALIGN_TOP_MID, 0, 154);
