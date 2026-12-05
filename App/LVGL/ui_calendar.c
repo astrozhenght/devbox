@@ -9,6 +9,7 @@
 #define CALENDAR_COLOR_TEXT    0x243247
 #define CALENDAR_COLOR_MUTED   0x69788B
 #define CALENDAR_COLOR_BORDER  0xE4EAF1
+#define CALENDAR_SLIDE_MS      220U
 
 typedef struct
 {
@@ -26,6 +27,11 @@ typedef struct
     lv_obj_t* gregorian_label;     // 底部左侧公历日期
     lv_obj_t* lunar_label;         // 底部右侧农历日期
     lv_calendar_date_t selected;   // 高亮日期，存储期覆盖日历控件的使用期
+    lv_obj_t *transition;          // 临时翻月视口，动画结束后释放
+    lv_calendar_date_t old_selected;
+    lv_point_t swipe_start;
+    bool swiping;
+    int8_t slide_direction;
 } ui_calendar_context_t;
 
 static ui_calendar_context_t calendar_context = {0};
@@ -34,6 +40,7 @@ static void calendar_create_title_bar(void);
 static void calendar_create_calendar(void);
 static void calendar_apply_layout(void);
 static void calendar_shift_month(lv_dir_t direction);
+static void calendar_style_date_grid(lv_obj_t *grid);
 
 static void calendar_show_time_error(void)
 {
@@ -70,6 +77,7 @@ static void calendar_show_lunar(const lv_calendar_date_t *date)
 static void calendar_date_changed(lv_event_t* event)
 {
     (void)event;
+    if (calendar_context.transition != NULL || calendar_context.swiping) return;
     lv_calendar_date_t date;
     if (lv_calendar_get_pressed_date(calendar_context.calendar, &date) == LV_RES_OK)
         calendar_show_lunar(&date);
@@ -86,6 +94,13 @@ static void calendar_update_month_controls(void)
     if (date->year == LUNAR_CALENDAR_MAX_YEAR && date->month == 12U)
         lv_obj_add_state(calendar_context.next_month_btn, LV_STATE_DISABLED);
     else lv_obj_clear_state(calendar_context.next_month_btn, LV_STATE_DISABLED);
+    lv_obj_t *controls[] = {calendar_context.previous_month_btn, calendar_context.next_month_btn,
+        calendar_context.year_dropdown, calendar_context.month_dropdown, calendar_context.today_btn};
+    for (unsigned i = 0; i < sizeof(controls) / sizeof(controls[0]); i++)
+    {
+        if (calendar_context.transition != NULL) lv_obj_add_state(controls[i], LV_STATE_DISABLED);
+        else if (i >= 2U) lv_obj_clear_state(controls[i], LV_STATE_DISABLED);
+    }
 }
 
 /* LVGL在月份变化后通知日历头；此时同步显示该公历月份初一的农历。 */
@@ -101,6 +116,7 @@ static void calendar_month_changed(lv_event_t* event)
 static void calendar_dropdown_changed(lv_event_t* event)
 {
     (void)event;
+    if (calendar_context.transition != NULL) return;
     uint16_t year = LUNAR_CALENDAR_MAX_YEAR - lv_dropdown_get_selected(calendar_context.year_dropdown);
     uint8_t month = lv_dropdown_get_selected(calendar_context.month_dropdown) + 1U;
     lv_calendar_set_showed_date(calendar_context.calendar, year, month);
@@ -185,10 +201,51 @@ static void calendar_create_month_header(void)
     lv_obj_add_event_cb(calendar_context.month_header, calendar_month_changed, LV_EVENT_VALUE_CHANGED, NULL);
 }
 
-/* 箭头和手势共用月份推进及边界处理，显示更新统一通知年月栏。 */
+// 两个月份只在动画期间并存；真实日历和年月栏始终保留。
+static void calendar_slide_step(void *view, int32_t offset)
+{
+    lv_coord_t width = lv_obj_get_width(view);
+    lv_obj_set_x(lv_obj_get_child(view, 0), calendar_context.slide_direction * offset);
+    lv_obj_set_x(lv_obj_get_child(view, 1), calendar_context.slide_direction * (offset - width));
+}
+
+static void calendar_slide_ready(lv_anim_t *animation)
+{
+    lv_obj_t *view = animation->var;
+    calendar_context.transition = NULL;
+    calendar_context.swiping = false;
+    lv_obj_clear_flag(lv_calendar_get_btnmatrix(calendar_context.calendar), LV_OBJ_FLAG_HIDDEN);
+    lv_obj_del(view);
+    calendar_update_month_controls();
+}
+
+static lv_obj_t *calendar_slide_page(lv_obj_t *view, const lv_calendar_date_t *date,
+                                    lv_calendar_date_t *selected)
+{
+    lv_obj_t *page = lv_calendar_create(view);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, lv_pct(100), lv_pct(100));
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    static const char *weekdays[] = {"一","二","三","四","五","六","日"};
+    lv_calendar_set_day_names(page, weekdays);
+    const lv_calendar_date_t *today = lv_calendar_get_today_date(calendar_context.calendar);
+    lv_calendar_set_today_date(page, today->year, today->month, today->day);
+    lv_calendar_set_showed_date(page, date->year, date->month);
+    lv_calendar_set_highlighted_dates(page, selected, 1);
+    lv_obj_t *grid = lv_calendar_get_btnmatrix(page);
+    calendar_style_date_grid(grid);
+    // 临时页面仅供绘制，触摸由视口截获，不能误选日期。
+    lv_obj_clear_flag(grid, LV_OBJ_FLAG_CLICKABLE);
+    return page;
+}
+
+// 箭头和手势共用月份推进、边界检查和过渡动画。
 static void calendar_shift_month(lv_dir_t direction)
 {
+    if (calendar_context.transition != NULL) return;
     lv_calendar_date_t date = *lv_calendar_get_showed_date(calendar_context.calendar);
+    lv_calendar_date_t old_date = date;
     if (direction == LV_DIR_LEFT)
     {
         if (date.month == 12U)
@@ -209,25 +266,70 @@ static void calendar_shift_month(lv_dir_t direction)
         }
         else date.month--;
     }
+    lv_obj_update_layout(calendar_context.calendar);
+    lv_obj_t *grid = lv_calendar_get_btnmatrix(calendar_context.calendar);
+    lv_coord_t width = lv_obj_get_width(grid);
+    if (width <= 0) return;
+    lv_obj_t *view = lv_obj_create(calendar_context.calendar);
+    lv_obj_remove_style_all(view);
+    lv_obj_add_flag(view, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_clear_flag(view, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(view, lv_obj_get_x(grid), lv_obj_get_y(grid));
+    lv_obj_set_size(view, width, lv_obj_get_height(grid));
+    calendar_context.old_selected = calendar_context.selected;
+    calendar_slide_page(view, &old_date, &calendar_context.old_selected);
+    calendar_context.transition = view;
+    calendar_context.slide_direction = direction == LV_DIR_LEFT ? -1 : 1;
     lv_calendar_set_showed_date(calendar_context.calendar, date.year, date.month);
+    calendar_slide_page(view, &date, &calendar_context.selected);
+    lv_obj_add_flag(grid, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_update_layout(view);
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, view);
+    lv_anim_set_exec_cb(&animation, calendar_slide_step);
+    lv_anim_set_values(&animation, 0, width);
+    lv_anim_set_time(&animation, CALENDAR_SLIDE_MS);
+    lv_anim_set_path_cb(&animation, lv_anim_path_ease_in_out);
+    lv_anim_set_ready_cb(&animation, calendar_slide_ready);
+    lv_anim_start(&animation);
 }
 
 static void calendar_gesture_cb(lv_event_t* event)
 {
-    lv_indev_t *input = lv_event_get_param(event);
-    lv_dir_t direction = lv_indev_get_gesture_dir(input);
-    if (direction != LV_DIR_LEFT && direction != LV_DIR_RIGHT) return;
-
-    /* 消费此次滑动，松手时不再触发日期点击；边界处也遵守此规则。 */
-    lv_indev_wait_release(input);
-    lv_event_stop_bubbling(event);
-    calendar_shift_month(direction);
+    lv_indev_t *input = lv_indev_get_act();
+    if (input == NULL || calendar_context.transition != NULL) return;
+    lv_point_t point;
+    lv_indev_get_point(input, &point);
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED)
+    {
+        calendar_context.swipe_start = point;
+        calendar_context.swiping = false;
+    }
+    else if (code == LV_EVENT_PRESSING && !calendar_context.swiping)
+    {
+        lv_coord_t dx = point.x - calendar_context.swipe_start.x;
+        lv_coord_t dy = point.y - calendar_context.swipe_start.y;
+        // 使用总位移，不受 10ms 轮询产生的重复坐标影响。
+        if (LV_ABS(dx) > 50 && LV_ABS(dx) > LV_ABS(dy))
+        {
+            calendar_context.swiping = true;
+            lv_indev_wait_release(input);
+            calendar_shift_month(dx < 0 ? LV_DIR_LEFT : LV_DIR_RIGHT);
+        }
+    }
 }
 
 static void calendar_deleted(lv_event_t* event)
 {
     if (lv_event_get_target(event) == calendar_context.container)
+    {
+        // 退出时取消自定义动画，禁止完成回调访问已释放的页面。
+        if (calendar_context.transition != NULL)
+            lv_anim_del(calendar_context.transition, calendar_slide_step);
         memset(&calendar_context, 0, sizeof(calendar_context));
+    }
 }
 
 static void ui_calendar_btn_event_cb(lv_event_t* e)
@@ -240,6 +342,7 @@ static void ui_calendar_btn_event_cb(lv_event_t* e)
     }
     else if (btn == calendar_context.today_btn)
     {
+        if (calendar_context.transition != NULL) return;
         time_service_datetime_t datetime = {0};
         lunar_calendar_date_t lunar;
         if (!time_service_get_datetime(&datetime) ||
@@ -329,6 +432,21 @@ static void calendar_draw_weekdays(lv_event_t* event)
         part->label_dsc->color = lv_color_hex(part->id >= 5U ? 0xD94757 : CALENDAR_COLOR_MUTED);
 }
 
+static void calendar_style_date_grid(lv_obj_t *date_grid)
+{
+    lv_obj_set_style_text_font(date_grid, &ui_font_chinese_24_4, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(date_grid, lv_color_white(), 0);
+    lv_obj_set_style_border_width(date_grid, 0, 0);
+    lv_obj_set_style_pad_hor(date_grid, 10, 0);
+    lv_obj_set_style_pad_ver(date_grid, 4, 0);
+    lv_obj_set_style_pad_row(date_grid, 2, 0);
+    lv_obj_set_style_pad_column(date_grid, 6, 0);
+    lv_obj_set_style_border_width(date_grid, 0, LV_PART_ITEMS);
+    lv_obj_set_style_radius(date_grid, 6, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(date_grid, lv_color_hex(CALENDAR_COLOR_TEXT), LV_PART_ITEMS);
+    lv_obj_add_event_cb(date_grid, calendar_draw_weekdays, LV_EVENT_DRAW_PART_BEGIN, NULL);
+}
+
 // 创建日历App-日历主体
 static void calendar_create_calendar(void)
 {
@@ -357,19 +475,11 @@ static void calendar_create_calendar(void)
     calendar_create_month_header();
     lv_obj_clear_flag(calendar_context.calendar, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *date_grid = lv_calendar_get_btnmatrix(calendar_context.calendar);
-    lv_obj_set_style_bg_color(date_grid, lv_color_white(), 0);
-    lv_obj_set_style_border_width(date_grid, 0, 0);
-    lv_obj_set_style_pad_hor(date_grid, 10, 0);
-    lv_obj_set_style_pad_ver(date_grid, 4, 0);
-    lv_obj_set_style_pad_row(date_grid, 2, 0);
-    lv_obj_set_style_pad_column(date_grid, 6, 0);
-    lv_obj_set_style_border_width(date_grid, 0, LV_PART_ITEMS);
-    lv_obj_set_style_radius(date_grid, 6, LV_PART_ITEMS);
-    lv_obj_set_style_text_color(date_grid, lv_color_hex(CALENDAR_COLOR_TEXT), LV_PART_ITEMS);
-    lv_obj_add_event_cb(date_grid, calendar_draw_weekdays, LV_EVENT_DRAW_PART_BEGIN, NULL);
+    calendar_style_date_grid(date_grid);
     lv_obj_clear_flag(date_grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE |
         LV_OBJ_FLAG_SCROLL_CHAIN_HOR | LV_OBJ_FLAG_SCROLL_CHAIN_VER);
-    lv_obj_add_event_cb(date_grid, calendar_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(date_grid, calendar_gesture_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(date_grid, calendar_gesture_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(calendar_context.calendar, calendar_date_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
     calendar_context.gregorian_label = lv_label_create(calendar_context.container);
