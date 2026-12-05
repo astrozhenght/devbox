@@ -973,6 +973,13 @@ static void ui_home_refresh_timer_cb(lv_timer_t* t)
             lv_label_set_text(home_context.tw_weather_text_label, weather->current.text);
             ui_home_set_weather_icon(weather->current.code);
         }
+        else
+        {
+            // 切换城市或清空配置后立即移除旧天气，不把旧数据当作新城市结果。
+            lv_label_set_text(home_context.tw_temperature_label, "--");
+            lv_label_set_text(home_context.tw_weather_text_label, "待更新");
+            ui_home_set_weather_icon(99);
+        }
     }
 
 }

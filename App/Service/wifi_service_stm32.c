@@ -247,7 +247,7 @@ void wifi_service_dispatch_messages(uint32_t now_ms)
         } else if (message.command == WIFI_SERVICE_CMD_GET_SNTPTIME && message.status == WIFI_SERVICE_STATUS_OK) {
             time_service_datetime_t time = {0};
             if (time_service_parse_sntp_response(message.data.sntp_time,&time) && time.year >= 2000 && time.year <= 2099)
-                (void)time_service_set_datetime(&time);
+                if (time_service_set_datetime(&time)) bsp_rtc_mark_init();
         }
     }
 }

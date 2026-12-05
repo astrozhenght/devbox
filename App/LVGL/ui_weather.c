@@ -126,6 +126,7 @@ static void update(lv_timer_t *timer)
     weather_ui.version=s->version;weather_ui.last_stale=stale;
     strcpy(weather_ui.today,today);
     if(s->current_valid) {
+        lv_obj_clear_flag(weather_ui.icon, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(weather_ui.city,s->current.city);
         lv_label_set_text_fmt(weather_ui.temperature,"当前 %d℃",s->current.temperature);
         lv_label_set_text(weather_ui.text,s->current.text);image(weather_ui.icon,s->current.code,64);
@@ -133,12 +134,25 @@ static void update(lv_timer_t *timer)
         for(unsigned i=0;stamp[i];i++)if(stamp[i]=='T')stamp[i]=' ';
         lv_label_set_text_fmt(weather_ui.updated,"数据更新 %s",stamp);
     }
+    if (!s->current_valid)
+    {
+        lv_obj_add_flag(weather_ui.icon, LV_OBJ_FLAG_HIDDEN);
+        // 城市已切换但新请求尚未完成时，不继续展示旧城市的数据。
+        lv_label_set_text(weather_ui.city, "--");
+        lv_label_set_text(weather_ui.temperature, "--");
+        lv_label_set_text(weather_ui.text, "--");
+        lv_label_set_text(weather_ui.updated, "--");
+    }
     for(unsigned i=0;i<3;i++) {
         if(s->forecast_valid && i>=s->forecast.count) {
             lv_obj_add_flag(weather_ui.cards[i],LV_OBJ_FLAG_HIDDEN);continue;
         }
         lv_obj_clear_flag(weather_ui.cards[i],LV_OBJ_FLAG_HIDDEN);
         if(!s->forecast_valid || i>=s->forecast.count) {
+            lv_label_set_text(weather_ui.day_text[i], "--");
+            lv_label_set_text(weather_ui.night_text[i], "--");
+            lv_label_set_text(weather_ui.ranges[i], "--");
+            lv_label_set_text(weather_ui.winds[i], "--");
             lv_label_set_text(weather_ui.dates[i],"预报待更新");
             lv_obj_add_flag(weather_ui.day_icons[i],LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(weather_ui.night_icons[i],LV_OBJ_FLAG_HIDDEN);continue;
@@ -201,7 +215,7 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_pos(current_left,86,0);lv_obj_set_size(current_left,150,lv_pct(100));
     lv_obj_set_flex_flow(current_left,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(current_left,LV_FLEX_ALIGN_SPACE_EVENLY,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER);
-    weather_ui.city=label(current_left,WEATHER_CITY_NAME,CURRENT_ACCENT);lv_obj_set_width(weather_ui.city,150);
+    weather_ui.city=label(current_left,"--",CURRENT_ACCENT);lv_obj_set_width(weather_ui.city,150);
     weather_ui.temperature=label(current_left,"当前 —℃",CURRENT_ACCENT);lv_obj_set_width(weather_ui.temperature,150);
 
     lv_obj_t *current_right=panel(current,false);

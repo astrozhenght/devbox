@@ -78,6 +78,7 @@ void weather_service_poll(uint32_t now)
             calendar_date=day;
         }
     }
+    if (!config.api_key[0] || !config.location[0]) return;
     for (unsigned i=0;i<2;i++) {
         weather_endpoint_t endpoint=i ? WEATHER_FORECAST : WEATHER_CURRENT;
         if ((snapshot.pending & endpoint) && (uint32_t)(now-jobs[i].started)>=60000U) {
@@ -90,6 +91,9 @@ void weather_service_poll(uint32_t now)
 }
 bool weather_service_request_refresh(uint32_t now)
 {
+    settings_weather_t config;
+    settings_service_get_weather(&config);
+    if (!config.api_key[0] || !config.location[0]) return false;
     if (!snapshot.connected || snapshot.pending ||
         (manual_sent && (uint32_t)(now-last_manual)<WEATHER_MANUAL_COOLDOWN_MS)) return false;
     bool accepted=false;

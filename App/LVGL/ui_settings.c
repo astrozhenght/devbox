@@ -1,5 +1,6 @@
 #include "ui_settings.h"
 #include "settings_service.h"
+#include "config_service.h"
 #include "wifi_service_port.h"
 #include "ui_fonts.h"
 #include "ui_images.h"
@@ -18,6 +19,7 @@
 #define SETTINGS_COLOR_BLUE    0x2196F3
 #define SETTINGS_COLOR_ACCENT  0x1769B0
 #define SETTINGS_COLOR_TINT    0xE6F0FF
+#define SETTINGS_SYMBOL_CLOUD  "\xEF\x83\x82"  // Font Awesome 云朵，U+F0C2。
 
 typedef enum
 {
@@ -46,10 +48,10 @@ static void settings_create_version(void);
 
 static const settings_category_descriptor_t categories[SETTINGS_CATEGORY_COUNT] =
 {
-    [SETTINGS_DISPLAY] = {"显示和亮度", LV_SYMBOL_EYE_OPEN, settings_create_display},
+    [SETTINGS_DISPLAY] = {"亮度", LV_SYMBOL_EYE_OPEN, settings_create_display},
     [SETTINGS_SOUND] = {"声音", LV_SYMBOL_BELL, settings_create_sound},
     [SETTINGS_WIFI] = {"Wi-Fi", LV_SYMBOL_WIFI, settings_create_wifi},
-    [SETTINGS_WEATHER] = {"天气", LV_SYMBOL_REFRESH, settings_create_weather},
+    [SETTINGS_WEATHER] = {"天气", SETTINGS_SYMBOL_CLOUD, settings_create_weather},
     [SETTINGS_DEVICE] = {"设备信息", LV_SYMBOL_SETTINGS, settings_create_device},
     [SETTINGS_VERSION] = {"版本信息", LV_SYMBOL_LIST, settings_create_version},
 };
@@ -65,16 +67,21 @@ typedef struct
     lv_obj_t *volume_value;
     lv_obj_t *mute_label;
     lv_obj_t *wifi_dialog;
+    lv_obj_t *reset_dialog;
     lv_obj_t *ssid_input;
     lv_obj_t *password_input;
     lv_obj_t *keyboard;
     lv_obj_t *wifi_message;
+    lv_obj_t *config_message;
+    lv_obj_t *confirm_button;
     lv_timer_t *refresh_timer;
     settings_category_t category;
     settings_snapshot_t settings;
     wifi_service_snapshot_t wifi;
     uint8_t selected_security;
     bool weather_edit;
+    uint32_t config_version;
+    uint32_t editing_request;
 } ui_settings_context_t;
 
 static ui_settings_context_t ui;
@@ -97,6 +104,8 @@ static lv_obj_t *wifi_icon(lv_obj_t *parent, const lv_img_dsc_t *source)
 static void settings_root_deleted(lv_event_t *event)
 {
     (void)event;
+    config_service_cancel_validation(ui.editing_request);
+    if (ui.reset_dialog != NULL) lv_obj_del(ui.reset_dialog);
     if (ui.refresh_timer != NULL)
     {
         lv_timer_del(ui.refresh_timer);
@@ -249,10 +258,42 @@ static void wifi_input_focused(lv_event_t *event)
 static void wifi_dialog_deleted(lv_event_t *event)
 {
     (void)event;
+    config_service_cancel_validation(ui.editing_request);
     ui.wifi_dialog = NULL;
     ui.ssid_input = NULL;
     ui.password_input = NULL;
     ui.keyboard = NULL;
+    ui.confirm_button = NULL;
+    ui.wifi_message = NULL;
+    ui.editing_request = 0;
+}
+
+static void config_input_changed(lv_event_t *event)
+{
+    (void)event;
+    // 改动输入后必须重新验证，不得误确认上一次候选参数。
+    ui.editing_request = 0;
+    if (ui.confirm_button) lv_label_set_text(lv_obj_get_child(ui.confirm_button, 0), "验证保存");
+}
+
+static void secret_visibility_clicked(lv_event_t *event)
+{
+    lv_obj_t *input = lv_event_get_user_data(event);
+    lv_textarea_set_password_mode(input, !lv_textarea_get_password_mode(input));
+}
+
+static void secret_visibility_button(lv_obj_t *input)
+{
+    lv_obj_set_style_pad_right(input, 40, 0);
+    lv_obj_t *button = lv_btn_create(input);
+    lv_obj_remove_style_all(button);
+    lv_obj_set_size(button, 32, 30);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_FLOATING);
+    lv_obj_clear_flag(button, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_align(button, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_event_cb(button, secret_visibility_clicked, LV_EVENT_CLICKED, input);
+    lv_obj_t *symbol = settings_label(button, LV_SYMBOL_EYE_OPEN, &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
+    lv_obj_center(symbol);
 }
 
 static void wifi_dialog_close(lv_event_t *event)
@@ -266,6 +307,26 @@ static void wifi_connect_clicked(lv_event_t *event)
     (void)event;
     const char *ssid = lv_textarea_get_text(ui.ssid_input);
     const char *password = lv_textarea_get_text(ui.password_input);
+    config_snapshot_t config;
+    config_service_get_snapshot(&config);
+    if (config.busy) return;
+    if (config.status == CONFIG_STORAGE_ERROR)
+    {
+        (void)config_service_request_reload();
+        ui.editing_request = 0;
+        lv_label_set_text(ui.wifi_message, "正在重新读取，请稍后重试");
+        return;
+    }
+    if (ui.editing_request != 0U && ui.editing_request == config.request_id &&
+        (config.status == CONFIG_VALIDATED || config.status == CONFIG_VALIDATION_ERROR))
+    {
+        const char *shown = lv_label_get_text(lv_obj_get_child(ui.confirm_button, 0));
+        const char *expected = config.status == CONFIG_VALIDATED ? "确认保存" : "稍后验证";
+        // 只有确认文案已经显示，下一次点击才算用户确认，避免结果刚返回时误提交。
+        if (strcmp(shown, expected) != 0) return;
+        if (config_service_save_unverified()) lv_label_set_text(ui.wifi_message, "正在保存");
+        return;
+    }
     if (ui.weather_edit)
     {
         if (!settings_service_set_weather(ssid, password))
@@ -273,8 +334,12 @@ static void wifi_connect_clicked(lv_event_t *event)
             lv_label_set_text(ui.wifi_message, "请输入有效的 API Key / 地区");
             return;
         }
-        lv_obj_del(ui.wifi_dialog);
-        settings_show_category(SETTINGS_WEATHER);
+        config_service_get_snapshot(&config);
+        ui.editing_request = config.request_id;
+        lv_obj_add_state(ui.keyboard, LV_STATE_DISABLED);
+        lv_obj_add_state(ui.ssid_input, LV_STATE_DISABLED);
+        lv_obj_add_state(ui.password_input, LV_STATE_DISABLED);
+        lv_label_set_text(ui.wifi_message, "正在验证");
         return;
     }
     if (ui.selected_security != 0U && password[0] == '\0')
@@ -282,17 +347,23 @@ static void wifi_connect_clicked(lv_event_t *event)
         lv_label_set_text(ui.wifi_message, "请输入密码");
         return;
     }
-    if (!wifi_service_request_connect(ssid, password))
+    if (!config_service_request_wifi(ssid, password))
     {
         lv_label_set_text(ui.wifi_message, "连接请求未提交");
         return;
     }
-    lv_obj_del(ui.wifi_dialog);
+    config_service_get_snapshot(&config);
+    ui.editing_request = config.request_id;
+    lv_obj_add_state(ui.keyboard, LV_STATE_DISABLED);
+    lv_obj_add_state(ui.ssid_input, LV_STATE_DISABLED);
+    lv_obj_add_state(ui.password_input, LV_STATE_DISABLED);
+    lv_label_set_text(ui.wifi_message, "正在验证");
 }
 
 static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_edit)
 {
     ui.weather_edit = weather_edit;
+    ui.editing_request = 0;
     ui.selected_security = security;
     ui.wifi_dialog = lv_obj_create(ui.root);
     lv_obj_set_size(ui.wifi_dialog, lv_pct(100), lv_pct(100));
@@ -316,7 +387,7 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
     /* 表单间距在键盘定位后计算，确保网络、密码、键盘之间留白相同。 */
-    lv_obj_t *title_symbol = settings_label(box, LV_SYMBOL_WIFI,
+    lv_obj_t *title_symbol = settings_label(box, weather_edit ? SETTINGS_SYMBOL_CLOUD : LV_SYMBOL_WIFI,
                                             &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
     lv_obj_align(title_symbol, LV_ALIGN_TOP_LEFT, 0, 5);
     lv_obj_t *title = settings_label(box, weather_edit ? "天气设置" : "连接 Wi-Fi", &ui_font_chinese_24_4,
@@ -330,9 +401,15 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
     lv_obj_align(ui.ssid_input, LV_ALIGN_TOP_LEFT, 70, 48);
     lv_textarea_set_one_line(ui.ssid_input, true);
     lv_textarea_set_max_length(ui.ssid_input, weather_edit ? SETTINGS_WEATHER_KEY_CAP - 1U : WIFI_SERVICE_SSID_CAP - 1U);
+    // 先确定字体和遮蔽字符，再填入 Key，避免默认圆点缺字导致短暂方框。
+    lv_obj_set_style_text_font(ui.ssid_input, &ui_font_chinese_24_4, 0);
+    if (weather_edit)
+    {
+        lv_textarea_set_password_bullet(ui.ssid_input, "*");
+        lv_textarea_set_password_show_time(ui.ssid_input, 0);
+    }
     lv_textarea_set_password_mode(ui.ssid_input, weather_edit);
     lv_textarea_set_text(ui.ssid_input, ssid);
-    lv_obj_set_style_text_font(ui.ssid_input, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_border_color(ui.ssid_input, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
     lv_obj_set_style_border_color(ui.ssid_input, lv_color_hex(SETTINGS_COLOR_BLUE),
                                   LV_STATE_FOCUSED);
@@ -346,7 +423,7 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
     lv_textarea_set_password_mode(ui.password_input, !weather_edit);
     lv_textarea_set_max_length(ui.password_input, weather_edit ? SETTINGS_WEATHER_LOCATION_CAP - 1U : WIFI_SERVICE_PASSWORD_CAP - 1U);
     lv_textarea_set_placeholder_text(ui.password_input,
-        security == 0U ? "开放网络，无需密码" : "Wi-Fi 密码");
+        weather_edit ? "心知天气城市 ID" : security == 0U ? "开放网络，无需密码" : "Wi-Fi 密码");
     lv_obj_set_style_text_font(ui.password_input, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_border_color(ui.password_input, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
     lv_obj_set_style_border_color(ui.password_input, lv_color_hex(SETTINGS_COLOR_BLUE),
@@ -360,6 +437,8 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
     }
 
     lv_obj_t *connect = lv_btn_create(box);
+    ui.confirm_button = connect;
+    secret_visibility_button(weather_edit ? ui.ssid_input : ui.password_input);
     lv_obj_set_size(connect, 126, 42);
     lv_obj_align(connect, LV_ALIGN_TOP_RIGHT, 0, 48);
     lv_obj_set_style_bg_color(connect, lv_color_hex(SETTINGS_COLOR_BLUE), 0);
@@ -367,7 +446,7 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
                               LV_STATE_PRESSED);
     lv_obj_set_style_shadow_width(connect, 0, 0);
     lv_obj_set_style_radius(connect, 8, 0);
-    settings_label(connect, weather_edit ? "应用" : "连接", &ui_font_chinese_24_4, 0xFFFFFF);
+    settings_label(connect, "验证保存", &ui_font_chinese_24_4, 0xFFFFFF);
     lv_obj_center(lv_obj_get_child(connect, 0));
     lv_obj_add_event_cb(connect, wifi_connect_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_t *cancel = lv_btn_create(box);
@@ -384,6 +463,8 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
 
     ui.wifi_message = settings_label(box, "", &ui_font_chinese_24_4, 0xD14343);
     lv_obj_set_width(ui.wifi_message, 350);
+    lv_obj_set_height(ui.wifi_message, 28);
+    lv_label_set_long_mode(ui.wifi_message, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(ui.wifi_message, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(ui.wifi_message, LV_ALIGN_TOP_RIGHT, 0, 5);
 
@@ -405,6 +486,8 @@ static void wifi_open_dialog(const char *ssid, uint8_t security, bool weather_ed
     lv_obj_align(cancel, LV_ALIGN_TOP_RIGHT, 0, password_y);
     lv_obj_add_event_cb(ui.ssid_input, wifi_input_focused, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(ui.password_input, wifi_input_focused, LV_EVENT_FOCUSED, NULL);
+    lv_obj_add_event_cb(ui.ssid_input, config_input_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(ui.password_input, config_input_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_keyboard_set_textarea(ui.keyboard, security == 0U ? ui.ssid_input : ui.password_input);
 }
 
@@ -429,13 +512,20 @@ static void settings_create_weather(void)
     lv_obj_t *card = settings_card(ui.content);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
     settings_label(card, "心知天气", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
-    settings_label(card, "API_KEY: ********", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    settings_label(card, "API私钥: ********", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
     lv_obj_t *location = settings_label(card, "", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
     lv_label_set_text_fmt(location, "地区: %s", config.location);
+    const weather_snapshot_t *weather = weather_service_get_snapshot();
+    config_snapshot_t saved;
+    config_service_get_snapshot(&saved);
+    if (weather->current_valid)
+        settings_label(card, weather->current.city, &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
+    else if (saved.city_name[0])
+        settings_label(card, saved.city_name, &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
     lv_obj_set_width(location, lv_pct(100));
     lv_label_set_long_mode(location, LV_LABEL_LONG_DOT);
-    settings_label(card, "地区使用拼音或城市 ID", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
-    settings_label(card, "重启后恢复默认设置", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    settings_label(card, "填写城市 ID，联网获取中文名称", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    settings_label(card, "验证城市后保存，断电后保留", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
     lv_obj_t *edit = lv_btn_create(card);
     lv_obj_set_size(edit, 140, 42);
     lv_obj_set_style_bg_color(edit, lv_color_hex(SETTINGS_COLOR_BLUE), 0);
@@ -481,8 +571,130 @@ static lv_obj_t *wifi_action_button(lv_obj_t *parent, const char *text,
     return button;
 }
 
+static void manual_network_clicked(lv_event_t *event)
+{
+    (void)event;
+    // 隐藏 SSID 也可手动填写；输入密码为空时按开放网络处理。
+    wifi_open_dialog("", 0, false);
+}
+
+static void setup_weather_clicked(lv_event_t *event)
+{
+    (void)event;
+    settings_show_category(SETTINGS_WEATHER);
+}
+
+static void reload_config_clicked(lv_event_t *event)
+{
+    (void)event;
+    (void)config_service_request_reload();
+}
+
+static void reset_dialog_deleted(lv_event_t *event)
+{
+    (void)event;
+    ui.reset_dialog = NULL;
+}
+
+static void reset_dialog_close(lv_event_t *event)
+{
+    (void)event;
+    if (ui.reset_dialog != NULL) lv_obj_del(ui.reset_dialog);
+}
+
+static void reset_config_confirmed(lv_event_t *event)
+{
+    (void)event;
+    // 仅提交异步请求；队列繁忙时保留弹窗，不误报已恢复。
+    if (config_service_request_reset()) reset_dialog_close(NULL);
+}
+
+static lv_obj_t *reset_dialog_button(lv_obj_t *parent, const char *text,
+                                     lv_coord_t width, bool danger, lv_event_cb_t callback)
+{
+    lv_obj_t *button = lv_btn_create(parent);
+    lv_obj_remove_style_all(button);
+    lv_obj_set_size(button, width, 38);
+    lv_obj_set_style_radius(button, 6, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_border_color(button,
+        lv_color_hex(danger ? 0xD94757 : SETTINGS_COLOR_BORDER), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(button,
+        danger ? lv_color_hex(0xD94757) : lv_color_white(), 0);
+    lv_obj_set_style_bg_color(button,
+        lv_color_hex(danger ? 0xBE3545 : 0xEAF0F7), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *label = settings_label(button, text, &ui_font_chinese_24_4,
+                                     danger ? 0xFFFFFF : SETTINGS_COLOR_TEXT);
+    lv_obj_center(label);
+    return button;
+}
+
+static void reset_config_clicked(lv_event_t *event)
+{
+    (void)event;
+    if (ui.reset_dialog != NULL) return;
+    // 全屏遮罩阻止底层点击；退出设置页时一并清理，避免残留浮层。
+    ui.reset_dialog = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(ui.reset_dialog);
+    lv_obj_set_size(ui.reset_dialog, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(ui.reset_dialog, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui.reset_dialog, LV_OPA_40, 0);
+    lv_obj_clear_flag(ui.reset_dialog, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(ui.reset_dialog, reset_dialog_deleted, LV_EVENT_DELETE, NULL);
+
+    lv_obj_t *box = lv_obj_create(ui.reset_dialog);
+    lv_obj_set_size(box, 560, 286);
+    lv_obj_center(box);
+    lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+    lv_obj_set_style_radius(box, 12, 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_border_color(box, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
+    lv_obj_set_style_pad_all(box, 18, 0);
+    lv_obj_set_style_shadow_width(box, 18, 0);
+    lv_obj_set_style_shadow_opa(box, LV_OPA_10, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *title = settings_label(box, "恢复默认设置", &ui_font_chinese_24_4, 0xE91E63);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 5);
+    lv_obj_t *close = reset_dialog_button(box, LV_SYMBOL_CLOSE, 36, false, reset_dialog_close);
+    lv_obj_align(close, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_t *line = lv_obj_create(box);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_size(line, lv_pct(100), 1);
+    lv_obj_set_pos(line, 0, 48);
+    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(line, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
+
+    lv_obj_t *message = settings_label(box,
+        "清除已保存的 Wi-Fi 和天气配置。\n下次使用时需要重新设置。",
+        &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
+    lv_obj_set_width(message, lv_pct(100));
+    lv_obj_set_style_text_line_space(message, 8, 0);
+    lv_obj_set_pos(message, 0, 68);
+    lv_obj_t *note = settings_label(box, "亮度和音量保持不变。", &ui_font_chinese_24_4,
+                                    SETTINGS_COLOR_MUTED);
+    lv_obj_set_pos(note, 0, 145);
+    lv_obj_t *cancel = reset_dialog_button(box, "取消", 112, false, reset_dialog_close);
+    lv_obj_align(cancel, LV_ALIGN_BOTTOM_RIGHT, -144, 0);
+    lv_obj_t *confirm = reset_dialog_button(box, "恢复默认", 128, true, reset_config_confirmed);
+    lv_obj_align(confirm, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+}
+
 static void settings_create_wifi(void)
 {
+    lv_obj_t *tools = settings_card(ui.content);
+    lv_obj_set_height(tools, 50);
+    lv_obj_set_style_pad_all(tools, 4, 0);
+    lv_obj_set_flex_flow(tools, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(tools, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *manual = wifi_action_button(tools, "手动连接", manual_network_clicked);
+    lv_obj_set_width(manual, 120);
+    lv_obj_t *next = wifi_action_button(tools, "设置天气", setup_weather_clicked);
+    lv_obj_set_width(next, 120);
+    lv_obj_t *reload = wifi_action_button(tools, "重试读取", reload_config_clicked);
+    lv_obj_set_width(reload, 120);
     lv_obj_t *header = settings_card(ui.content);
     lv_obj_set_height(header, 56);
     lv_obj_set_style_pad_hor(header, 12, 0);
@@ -611,7 +823,15 @@ static void settings_create_device(void)
     lv_obj_t *card = settings_card(ui.content);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_row(card, 4, 0);
-    settings_label(card, "设备信息", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
+    // 标题和操作共用一行，避免恢复按钮占用设备参数列表的纵向空间。
+    lv_obj_t *heading = lv_obj_create(card);
+    lv_obj_remove_style_all(heading);
+    lv_obj_set_size(heading, lv_pct(100), 38);
+    lv_obj_t *title = settings_label(heading, "设备信息", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *reset = reset_dialog_button(heading, "恢复默认", 128, false, reset_config_clicked);
+    lv_obj_set_style_text_color(lv_obj_get_child(reset, 0), lv_color_hex(0xD94757), 0);
+    lv_obj_align(reset, LV_ALIGN_RIGHT_MID, 0, 0);
     device_info_row(card, "设备", "DevBox");
     device_info_row(card, "主控", "STM32H743XIH6");
     device_info_row(card, "屏幕", "800 x 480 RGB565");
@@ -666,6 +886,44 @@ static void settings_refresh(lv_timer_t *timer)
     wifi_service_snapshot_t wifi;
     settings_service_get_snapshot(&settings);
     wifi_service_get_snapshot(&wifi);
+    config_snapshot_t config;
+    config_service_get_snapshot(&config);
+    if (ui.config_message)
+        lv_label_set_text(ui.config_message, config_service_status_text(config.status));
+    if (ui.wifi_dialog && ui.editing_request && ui.editing_request == config.request_id)
+    {
+        // UI 定时读取请求状态，后台任务从不持有控件指针。
+        if (config.busy)
+        {
+            lv_obj_add_state(ui.ssid_input, LV_STATE_DISABLED);
+            lv_obj_add_state(ui.password_input, LV_STATE_DISABLED);
+            lv_obj_add_state(ui.confirm_button, LV_STATE_DISABLED);
+        }
+        else
+        {
+            lv_obj_clear_state(ui.keyboard, LV_STATE_DISABLED);
+            lv_obj_clear_state(ui.ssid_input, LV_STATE_DISABLED);
+            lv_obj_clear_state(ui.password_input, LV_STATE_DISABLED);
+            lv_obj_clear_state(ui.confirm_button, LV_STATE_DISABLED);
+        }
+        if (config.completed_id == ui.editing_request && config.status == CONFIG_SAVED)
+        {
+            bool weather_edit = ui.weather_edit;
+            lv_obj_del(ui.wifi_dialog);
+            settings_show_category(weather_edit ? SETTINGS_WEATHER : SETTINGS_WIFI);
+        }
+        else if (config.status == CONFIG_VALIDATED)
+        {
+            lv_label_set_text_fmt(ui.wifi_message, "%s：确认保存？", config.candidate_city);
+            lv_label_set_text(lv_obj_get_child(ui.confirm_button, 0), "确认保存");
+        }
+        else if (config.status == CONFIG_VALIDATION_ERROR)
+        {
+            lv_label_set_text(ui.wifi_message, weather_service_status_text((weather_status_t)config.error));
+            lv_label_set_text(lv_obj_get_child(ui.confirm_button, 0), "稍后验证");
+        }
+        else lv_label_set_text(ui.wifi_message, config_service_status_text(config.status));
+    }
     if (settings.version != ui.settings.version)
     {
         ui.settings = settings;
@@ -687,6 +945,12 @@ static void settings_refresh(lv_timer_t *timer)
         ui.wifi_dialog == NULL)
     {
         settings_show_category(SETTINGS_WIFI);
+    }
+    if (ui.config_version != config.version)
+    {
+        ui.config_version = config.version;
+        if (!ui.wifi_dialog && ui.category == SETTINGS_WEATHER)
+            settings_show_category(SETTINGS_WEATHER);
     }
 }
 
@@ -717,6 +981,10 @@ void ui_settings_create(lv_obj_t *parent)
                                      0xE91E63);
     /* 与串口 App 一致：页面左边距 8px，标题栏内部再留 10px。 */
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 10, 0);
+    ui.config_message = settings_label(header, "", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    lv_obj_set_width(ui.config_message, 500);
+    lv_label_set_long_mode(ui.config_message, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui.config_message, LV_ALIGN_LEFT_MID, 88, 0);
     lv_obj_t *close = lv_btn_create(header);
     lv_obj_remove_style_all(close);
     lv_obj_set_size(close, 112, 38);
@@ -787,4 +1055,10 @@ void ui_settings_create(lv_obj_t *parent)
 
     settings_show_category(SETTINGS_DISPLAY);
     ui.refresh_timer = lv_timer_create(settings_refresh, 250, NULL);
+}
+
+void ui_settings_open_network(lv_obj_t *parent, bool weather)
+{
+    ui_settings_create(parent);
+    settings_show_category(weather ? SETTINGS_WEATHER : SETTINGS_WIFI);
 }

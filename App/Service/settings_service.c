@@ -2,8 +2,7 @@
 #include "bsp_lcd.h"
 #include "bsp_rtc.h"
 #include "music_service.h"
-#include "wifi_credentials.h"
-#include "weather_config.h"
+#include "config_service.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <string.h>
@@ -14,33 +13,24 @@
 #define SETTINGS_DEFAULT_VOLUME     50U
 
 static settings_snapshot_t state;
-static settings_weather_t weather;
 
 void settings_service_get_weather(settings_weather_t *config)
 {
-    taskENTER_CRITICAL();
-    *config = weather;
-    taskEXIT_CRITICAL();
+    config_snapshot_t snapshot;
+    config_service_get_snapshot(&snapshot);
+    memset(config, 0, sizeof(*config));
+    if (snapshot.values.flags & CONFIG_WEATHER)
+    {
+        memcpy(config->api_key, snapshot.values.api_key, sizeof(config->api_key));
+        memcpy(config->location, snapshot.values.city_id, sizeof(config->location));
+    }
+    config->version = snapshot.weather_version;
 }
 
 bool settings_service_set_weather(const char *api_key, const char *location)
 {
-    if (api_key == NULL || location == NULL || !api_key[0] || !location[0] ||
-        strlen(api_key) >= sizeof(weather.api_key) || strlen(location) >= sizeof(weather.location))
-        return false;
-    /* 参数会拼入 URL，只接受无需转义的 ASCII 标识符；地区使用拼音或城市 ID。 */
-    const char *values[] = {api_key, location};
-    for (unsigned i = 0; i < 2; i++)
-        for (const char *p = values[i]; *p; p++)
-            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-                  (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.' || *p == ':'))
-                return false;
-    taskENTER_CRITICAL();
-    strcpy(weather.api_key, api_key);
-    strcpy(weather.location, location);
-    weather.version++;
-    taskEXIT_CRITICAL();
-    return true;
+    // 返回 true 仅表示验证请求已提交，实际保存结果由配置服务发布。
+    return config_service_request_weather(api_key, location);
 }
 
 static uint32_t settings_encode(void)
@@ -53,9 +43,6 @@ static uint32_t settings_encode(void)
 
 void settings_service_init(void)
 {
-    strncpy(weather.api_key, APP_WEATHER_API_KEY, sizeof(weather.api_key) - 1U);
-    strncpy(weather.location, WEATHER_LOCATION, sizeof(weather.location) - 1U);
-    weather.version = 1U;
     uint32_t stored = bsp_rtc_backup_read(SETTINGS_BACKUP_REGISTER);
     uint8_t brightness = (uint8_t)stored;
     uint8_t volume = (uint8_t)(stored >> 8);
