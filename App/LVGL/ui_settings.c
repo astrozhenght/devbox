@@ -659,6 +659,13 @@ static void reset_config_clicked(lv_event_t *event)
     lv_obj_t *title = settings_label(box, "恢复默认设置", &ui_font_chinese_24_4, 0xE91E63);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 5);
     lv_obj_t *close = reset_dialog_button(box, LV_SYMBOL_CLOSE, 36, false, reset_dialog_close);
+    // 关闭按钮沿用“返回主页”的红底白字按下反馈。
+    lv_obj_set_style_bg_color(close, lv_palette_main(LV_PALETTE_RED), LV_STATE_PRESSED);
+    lv_obj_set_style_pad_all(close, 3, 0);
+    lv_obj_set_style_text_color(close, lv_color_hex(SETTINGS_COLOR_TEXT), 0);
+    lv_obj_set_style_text_color(close, lv_color_white(), LV_STATE_PRESSED);
+    // 标签继承按钮文字颜色，按下时随按钮一起切换。
+    lv_obj_remove_local_style_prop(lv_obj_get_child(close, 0), LV_STYLE_TEXT_COLOR, LV_PART_MAIN);
     lv_obj_align(close, LV_ALIGN_TOP_RIGHT, 0, 0);
     lv_obj_t *line = lv_obj_create(box);
     lv_obj_remove_style_all(line);

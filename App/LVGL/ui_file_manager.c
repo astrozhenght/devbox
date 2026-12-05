@@ -223,7 +223,9 @@ static void update_controls(void)
     set_disabled(manager.previous, manager.deleting || manager.page == 0U);
     set_disabled(manager.next, manager.busy || !manager.has_next);
     if (manager.remove != NULL)
-        set_disabled(manager.remove, manager.busy || manager.selected < 0);
+        // 目录数量统计不影响已显示条目的删除，真正删除期间才禁用。
+        set_disabled(manager.remove, manager.deleting || manager.selected < 0 ||
+                     (uint32_t)manager.selected >= manager.count);
     if (manager.choose != NULL)
         set_disabled(manager.choose, manager.busy || !entry_selectable(manager.selected));
     set_disabled(manager.close, manager.deleting);
@@ -324,7 +326,8 @@ static void delete_dialog_button_draw(lv_event_t *event)
 
 static void confirm_delete(void)
 {
-    if (manager.busy || manager.selected < 0 || manager.dialog != NULL) return;
+    if (manager.deleting || manager.selected < 0 ||
+        (uint32_t)manager.selected >= manager.count || manager.dialog != NULL) return;
     const file_service_entry_t *entry = &manager.entries[manager.selected];
     file_service_status_t status = file_service_join_path(manager.path, entry->name,
                                             manager.delete_path, sizeof(manager.delete_path));
@@ -360,6 +363,8 @@ static void row_event(lv_event_t *event)
 {
     uint32_t index = (uint32_t)(uintptr_t)lv_event_get_user_data(event);
     if (manager.deleting || index >= manager.count || manager.dialog != NULL) return;
+    // 弹窗接管了长按后的松手事件，新一轮按下必须清除旧的点击抑制状态。
+    if (lv_event_get_code(event) == LV_EVENT_PRESSED) {manager.suppress_click = false; return;}
     if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED)
     {
         show_selected((int32_t)index);
@@ -440,11 +445,11 @@ static void show_entry(void)
     else lv_label_set_text(manager.dates[i], "—");
     if (message.entry.is_directory) lv_label_set_text(manager.details[i], "统计中...");
     else if (message.entry.size_bytes >= 1024U * 1024U)
-        lv_label_set_text_fmt(manager.details[i], "%lu.%lu MiB",
+        lv_label_set_text_fmt(manager.details[i], "%lu.%lu MB",
             (unsigned long)(message.entry.size_bytes / (1024U * 1024U)),
             (unsigned long)((message.entry.size_bytes % (1024U * 1024U)) / 104858U));
     else if (message.entry.size_bytes >= 1024U)
-        lv_label_set_text_fmt(manager.details[i], "%lu.%lu KiB",
+        lv_label_set_text_fmt(manager.details[i], "%lu.%lu KB",
             (unsigned long)(message.entry.size_bytes / 1024U),
             (unsigned long)((message.entry.size_bytes % 1024U) * 10U / 1024U));
     else lv_label_set_text_fmt(manager.details[i], "%lu B", (unsigned long)message.entry.size_bytes);
@@ -685,6 +690,7 @@ static void ui_file_manager_create_internal(lv_obj_t *parent, const char *start_
         lv_obj_add_style(row, &row_checked_style, LV_STATE_CHECKED);
         lv_obj_add_style(row, &row_checked_pressed_style, LV_STATE_CHECKED | LV_STATE_PRESSED);
         lv_obj_add_event_cb(row, row_event, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        lv_obj_add_event_cb(row, row_event, LV_EVENT_PRESSED, (void *)(uintptr_t)i);
         lv_obj_add_event_cb(row, row_event, LV_EVENT_LONG_PRESSED, (void *)(uintptr_t)i);
         manager.icons[i] = lv_img_create(row);
         /* 按缩放后的实际边界布局，保证两种图标的中心及垂直位置一致。 */

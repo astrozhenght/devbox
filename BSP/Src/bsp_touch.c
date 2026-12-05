@@ -2,6 +2,7 @@
 #include "i2c.h"
 #include "stm32h7xx_hal.h"
 #include <stdio.h>
+#include <string.h>
 
 #define GT911_INT_PORT                  GPIOI        // INT 引脚端口
 #define GT911_INT_PIN                   GPIO_PIN_11  // INT 引脚
@@ -13,8 +14,12 @@
 #define GT911_CFG_ADDR                  0x8047       // 固件配置信息寄存器和配置起始地址
 #define GT911_READ_ADDR                 0x814E       // 触摸信息寄存器
 #define GT911_ID_ADDR                   0x8140       // 触摸面板ID寄存器
+#define GT911_BUFFER_READY              0x80U
+#define GT911_MAX_POINTS                5U
+#define GT911_ERROR_HOLD_MS             150U
 
 static bsp_touch_info_t touch_info;     // 触摸信息结构体，存储触摸数据
+static uint32_t touch_last_good_tick;
 
 // 内部函数声明
 static void bsp_touch_reset(void);
@@ -281,57 +286,58 @@ static void bsp_touch_int_config_input(void)
  *    函数功能: 触摸扫描
  *    说    明: 在程序里周期性的调用该函数，用以检测触摸操作，触摸信息存储在 touch_info 结构体
  ************************************************************************************************************************************/
-bsp_status_t bsp_touch_read_data(bsp_touch_info_t *touch_info)
+bsp_status_t bsp_touch_read_data(bsp_touch_info_t *info)
 {
-    uint8_t touch_data[2 + 8 * BSP_TOUCH_MAX_POINTS]; // 用于存储触摸数据
+    uint8_t status;
+    uint8_t points[8U * BSP_TOUCH_MAX_POINTS];
+    bsp_touch_info_t next = {0};
+    if (info == NULL) return BSP_ERROR;
+    if (bsp_touch_read_registers(GT911_READ_ADDR, 1, &status) != BSP_OK) goto io_error;
 
-    if (bsp_touch_read_registers(GT911_READ_ADDR, 2 + 8 * BSP_TOUCH_MAX_POINTS, touch_data) != BSP_OK) // 读数据
+    // Bit7 为零表示没有新帧，不表示松手；不能清除尚未就绪的数据。
+    if ((status & GT911_BUFFER_READY) == 0U)
     {
-        return BSP_ERROR;
+        touch_last_good_tick = HAL_GetTick();
+        *info = touch_info;
+        return BSP_OK;
     }
-    if (bsp_touch_write_register(GT911_READ_ADDR, 0) != BSP_OK)  // 清除触摸芯片的寄存器标志位
+    uint8_t count = status & 0x0FU;
+    if (count > GT911_MAX_POINTS)
     {
-        return BSP_ERROR;
+        (void)bsp_touch_write_register(GT911_READ_ADDR, 0);
+        goto io_error;
     }
-    touch_info->num = touch_data[0] & 0x0f;  // 取当前的触摸点数
-
-    if ((touch_info->num >= 1) && (touch_info->num <= BSP_TOUCH_MAX_POINTS))
+    next.num = count > BSP_TOUCH_MAX_POINTS ? BSP_TOUCH_MAX_POINTS : count;
+    if (next.num != 0U)
     {
-        for (uint8_t i = 0; i < touch_info->num; i++) // 取相应的触摸坐标
+        if (bsp_touch_read_registers(GT911_READ_ADDR + 1U, 8U * next.num, points) != BSP_OK)
+            goto io_error;
+        for (unsigned i = 0; i < next.num; i++)
         {
-            touch_info->y[i] = (touch_data[5 + 8 * i] << 8) | touch_data[4 + 8 * i]; // 获取Y坐标
-            touch_info->x[i] = (touch_data[3 + 8 * i] << 8) | touch_data[2 + 8 * i]; // 获取X坐标
+            next.x[i] = ((uint16_t)points[2U + 8U * i] << 8) | points[1U + 8U * i];
+            next.y[i] = ((uint16_t)points[4U + 8U * i] << 8) | points[3U + 8U * i];
         }
-        touch_info->flag = 1; // 触摸标志位置1，代表有触摸动作发生
+        next.flag = 1;
     }
-    else
-    {
-        touch_info->flag = 0; // 触摸标志位置0，无触摸动作
-    }
+    // 完整读取后才确认消费；有效新帧的触点数为零才发布松开。
+    if (bsp_touch_write_register(GT911_READ_ADDR, 0) != BSP_OK) goto io_error;
+    touch_info = next;
+    touch_last_good_tick = HAL_GetTick();
+    *info = touch_info;
     return BSP_OK;
+
+io_error:
+    // 短暂总线错误不打断长按；持续故障则释放，避免控件永久卡在按下状态。
+    if ((uint32_t)(HAL_GetTick() - touch_last_good_tick) >= GT911_ERROR_HOLD_MS)
+        memset(&touch_info, 0, sizeof(touch_info));
+    *info = touch_info;
+    return BSP_ERROR;
 }
 
 bool bsp_touch_is_pressed(void)
 {
-    uint8_t touch_data[2 + 8 * BSP_TOUCH_MAX_POINTS]; // 用于存储触摸数据
-
-    if (bsp_touch_read_registers(GT911_READ_ADDR, sizeof(touch_data), touch_data) != BSP_OK) // 读数据
-    {
-        return false;
-    }
-    bsp_touch_write_register(GT911_READ_ADDR, 0);    // 清除触摸芯片的寄存器标志位
-    touch_info.num = touch_data[0] & 0x0f;    // 取当前的触摸点数
-
-    if (touch_info.num >= 1) // 当触摸数大于等于1时
-    {
-        touch_info.y[0] = (touch_data[5] << 8) | touch_data[4]; // 获取Y坐标
-        touch_info.x[0] = (touch_data[3] << 8) | touch_data[2]; // 获取X坐标
-        return true;  // 代表有触摸动作发生
-    }
-    else
-    {
-        return false; // 无触摸动作
-    }
+    (void)bsp_touch_read_data(&touch_info);
+    return touch_info.flag != 0U;
 }
 
 void bsp_touch_get_position(uint16_t *x, uint16_t *y)

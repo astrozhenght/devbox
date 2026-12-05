@@ -887,7 +887,7 @@ static void track_row_create(unsigned track, char *name)
     const char *format = extension != NULL ? extension + 1 : "";
     lv_obj_t *row = lv_btn_create(ui.list);
     lv_obj_set_user_data(row, (void *)(uintptr_t)track);
-    lv_obj_set_size(row, lv_pct(100), 64);
+    lv_obj_set_size(row, lv_pct(100), 54);
     lv_obj_set_style_bg_color(row, lv_color_white(), 0);
     lv_obj_set_style_bg_color(row, lv_color_hex(0xE6F0FF), LV_STATE_CHECKED);
     lv_obj_set_style_bg_color(row, lv_color_hex(0xF0F4F8), LV_STATE_PRESSED);
@@ -896,9 +896,10 @@ static void track_row_create(unsigned track, char *name)
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_color(row, lv_color_hex(0xEDF1F6), 0);
-    lv_obj_set_style_pad_hor(row, 10, 0);
+    lv_obj_set_style_pad_hor(row, 8, 0);
     lv_obj_set_style_pad_ver(row, 1, 0);
-    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_set_style_text_font(row, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_text_color(row, lv_color_hex(0x243247), 0);
     lv_obj_set_style_text_color(row, lv_color_hex(0x2196F3), LV_STATE_CHECKED);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -908,13 +909,10 @@ static void track_row_create(unsigned track, char *name)
     lv_obj_t *tile = lv_obj_create(row);
     lv_obj_remove_style_all(tile);
     lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(tile, 32, 32);
-    lv_obj_set_style_radius(tile, 7, 0);
-    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(tile, lv_color_hex(0xE6F0FF), 0);
-    lv_obj_set_style_text_color(tile, lv_color_hex(0x2196F3), 0);
+    lv_obj_set_size(tile, 36, 32);
+    lv_obj_set_style_text_color(tile, lv_color_hex(0x69788B), 0);
     lv_obj_t *symbol = lv_label_create(tile);
-    lv_label_set_text(symbol, LV_SYMBOL_AUDIO);
+    lv_label_set_text_fmt(symbol, "%02u", track + 1U);
     lv_obj_center(symbol);
 
     lv_obj_t *info = lv_obj_create(row);
@@ -925,16 +923,38 @@ static void track_row_create(unsigned track, char *name)
     lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
     lv_obj_t *title = lv_label_create(info);
     lv_obj_set_width(title, lv_pct(100));
-    /* DOT 模式只有在文字高度超过标签高度时才生成省略号，因此固定为单行高度。 */
+    // 歌名单行显示，当前曲目滚动时仍保留完整文件名和扩展名。
     lv_obj_set_height(title, lv_font_get_line_height(&ui_font_chinese_24_4));
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
     /* 保留斜体字形左侧笔画。 */
     lv_label_set_text_fmt(title, " %s", name);
-    lv_obj_t *detail = lv_label_create(info);
-    lv_obj_set_width(detail, lv_pct(100));
-    lv_obj_set_style_text_font(detail, &ui_font_chinese_20, 0);
+    lv_obj_t *detail = lv_label_create(row);
+    lv_obj_set_width(detail, 60);
+    lv_obj_set_style_text_font(detail, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_text_color(detail, lv_color_hex(0x69788B), 0);
-    lv_label_set_text(detail, format);
+    lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(detail, lv_color_hex(0xF0F4F8), 0);
+    lv_obj_set_style_bg_opa(detail, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(detail, 5, 0);
+    lv_obj_set_style_pad_ver(detail, 2, 0);
+    lv_label_set_long_mode(detail, LV_LABEL_LONG_CLIP);
+    char format_text[8];
+    unsigned i = 0;
+    for (; format[i] && i + 1U < sizeof(format_text); i++)
+        format_text[i] = format[i] >= 'a' && format[i] <= 'z' ? format[i] - 'a' + 'A' : format[i];
+    format_text[i] = '\0';
+    lv_label_set_text(detail, format_text);
+
+    // 选中竖条脱离行布局，避免显示状态改变时挤动歌名。
+    lv_obj_t *accent = lv_obj_create(row);
+    lv_obj_remove_style_all(accent);
+    lv_obj_add_flag(accent, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(accent, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(accent, 3, 24);
+    lv_obj_set_style_radius(accent, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(accent, lv_color_hex(0x2196F3), 0);
+    lv_obj_set_style_bg_opa(accent, LV_OPA_COVER, 0);
+    lv_obj_align(accent, LV_ALIGN_LEFT_MID, -8, 0);
 }
 
 static unsigned list_page_count(unsigned track_count)
@@ -957,7 +977,7 @@ static void list_page_cb(lv_event_t *event)
 static lv_obj_t *list_page_button(lv_obj_t *parent, const char *symbol, bool next)
 {
     lv_obj_t *obj = lv_btn_create(parent);
-    lv_obj_set_size(obj, 30, 26);
+    lv_obj_set_size(obj, 32, 32);
     lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_shadow_width(obj, 0, 0);
     lv_obj_set_style_bg_color(obj, lv_color_hex(0xF3F7FD), 0);
@@ -965,6 +985,8 @@ static lv_obj_t *list_page_button(lv_obj_t *parent, const char *symbol, bool nex
     lv_obj_set_style_text_color(obj, lv_color_hex(0x3C5875), 0);
     lv_obj_set_style_text_color(obj, lv_color_white(), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(obj, LV_OPA_40, LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(obj, lv_color_hex(0xA5AFBC), LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(0xEDF1F5), LV_STATE_DISABLED);
     lv_obj_set_style_pad_all(obj, 0, 0);
     lv_obj_add_event_cb(obj, list_page_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)next);
     lv_obj_t *label = lv_label_create(obj);
@@ -1138,29 +1160,30 @@ static void refresh_cb(lv_timer_t *timer)
             lv_obj_t *symbol = lv_obj_get_child(lv_obj_get_child(entry, 0), 0);
             lv_obj_t *info = lv_obj_get_child(entry, 1);
             lv_obj_t *title = lv_obj_get_child(info, 0);
-            lv_obj_t *detail = lv_obj_get_child(info, 1);
-            if (current) lv_obj_add_state(entry, LV_STATE_CHECKED);
-            else lv_obj_clear_state(entry, LV_STATE_CHECKED);
-            const char *state_symbol = LV_SYMBOL_AUDIO;
-            const char *extension = strrchr(name, '.');
-            const char *detail_text = extension != NULL ? extension + 1 : "";
-            const lv_font_t *font = &ui_font_chinese_20;
+            lv_obj_t *accent = lv_obj_get_child(entry, 3);
+            if (current)
+            {
+                lv_obj_add_state(entry, LV_STATE_CHECKED);
+                lv_obj_clear_flag(accent, LV_OBJ_FLAG_HIDDEN);
+            }
+            else
+            {
+                lv_obj_clear_state(entry, LV_STATE_CHECKED);
+                lv_obj_add_flag(accent, LV_OBJ_FLAG_HIDDEN);
+            }
             if (current && snapshot.state == MUSIC_PLAYING)
             {
-                state_symbol = LV_SYMBOL_PLAY;
-                detail_text = "正在播放";
-                font = &ui_font_chinese_24_4;
+                lv_label_set_text(symbol, LV_SYMBOL_PLAY);
             }
             else if (current && snapshot.state == MUSIC_PAUSED)
             {
-                state_symbol = LV_SYMBOL_PAUSE;
-                detail_text = "已暂停";
-                font = &ui_font_chinese_24_4;
+                lv_label_set_text(symbol, LV_SYMBOL_PAUSE);
             }
-            lv_label_set_text(symbol, state_symbol);
+            else lv_label_set_text_fmt(symbol, "%02u", track + 1U);
+            lv_obj_set_style_text_color(lv_obj_get_parent(symbol),
+                lv_color_hex(current ? 0x2196F3 : 0x69788B), 0);
+            lv_obj_center(symbol);
             lv_label_set_long_mode(title, current ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
-            lv_obj_set_style_text_font(detail, font, 0);
-            lv_label_set_text(detail, detail_text);
             if (current && follow_track) lv_obj_scroll_to_view(entry, LV_ANIM_OFF);
         }
     }
@@ -1386,12 +1409,24 @@ void ui_music_create(lv_obj_t *parent)
     lv_obj_set_size(ui.progress, 0, 6);
     lv_obj_set_flex_grow(ui.progress, 1);
     lv_slider_set_range(ui.progress, 0, 1000);
-    lv_obj_set_style_bg_color(ui.progress, lv_color_hex(0xE4EAF1), LV_PART_MAIN);
+    // 剩余轨道保持不透明灰蓝色，与已播放的蓝色部分形成清晰对比。
+    lv_obj_set_style_bg_color(ui.progress, lv_color_hex(0xCBD5E1), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui.progress, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(ui.progress, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ui.progress, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ui.progress, lv_color_hex(0x2196F3), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(ui.progress, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(ui.progress, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(ui.progress, lv_color_hex(0x2196F3), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(ui.progress, 3, LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(ui.progress, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_radius(ui.progress, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    // 6px 轨道两侧各扩 4px 得到 14px 滑块，按下时扩大为 18px。
+    lv_obj_set_style_pad_all(ui.progress, 4, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(ui.progress, 6, LV_PART_KNOB | LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(ui.progress, 1, LV_PART_KNOB);
+    lv_obj_set_style_border_color(ui.progress, lv_color_white(), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(ui.progress, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_DISABLED);
-    lv_obj_set_ext_click_area(ui.progress, 10);
+    lv_obj_set_ext_click_area(ui.progress, 12);
     lv_obj_add_state(ui.progress, LV_STATE_DISABLED);
     lv_obj_add_event_cb(ui.progress, progress_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(ui.progress, progress_cb, LV_EVENT_RELEASED, NULL);
@@ -1449,7 +1484,7 @@ void ui_music_create(lv_obj_t *parent)
     lv_obj_set_scrollbar_mode(ui.list, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_t *pager = lv_obj_create(right);
     lv_obj_remove_style_all(pager);
-    lv_obj_set_size(pager, lv_pct(100), 28);
+    lv_obj_set_size(pager, lv_pct(100), 34);
     lv_obj_set_flex_flow(pager, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(pager, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(pager, 10, 0);
