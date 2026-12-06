@@ -384,12 +384,36 @@
         <Group>
           <GroupName>Configuration</GroupName>
           <Files>
-            <File><FileName>config_service.c</FileName><FileType>1</FileType><FilePath>..\..\App\Service\config_service.c</FilePath></File>
-            <File><FileName>config_store_eeprom.c</FileName><FileType>1</FileType><FilePath>..\..\App\Service\Port\config_store_eeprom.c</FilePath></File>
-            <File><FileName>config_task.c</FileName><FileType>1</FileType><FilePath>..\..\App\Tasks\config_task.c</FilePath></File>
-            <File><FileName>ui_setup.c</FileName><FileType>1</FileType><FilePath>..\..\App\LVGL\ui_setup.c</FilePath></File>
-            <File><FileName>bsp_eeprom.c</FileName><FileType>1</FileType><FilePath>..\..\BSP\Src\bsp_eeprom.c</FilePath></File>
-            <File><FileName>platform_eeprom_i2c.c</FileName><FileType>1</FileType><FilePath>..\..\Platform\MCU\User\Src\platform_eeprom_i2c.c</FilePath></File>
+            <File>
+              <FileName>config_service.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Service\config_service.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store_eeprom.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Service\Port\config_store_eeprom.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_task.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Tasks\config_task.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_setup.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\ui_setup.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_eeprom.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\BSP\Src\bsp_eeprom.c</FilePath>
+            </File>
+            <File>
+              <FileName>platform_eeprom_i2c.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Platform\MCU\User\Src\platform_eeprom_i2c.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -404,6 +428,11 @@
               <FileName>ui_home.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\ui_home.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_status_bar.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\ui_status_bar.c</FilePath>
             </File>
             <File>
               <FileName>ui_settings.c</FileName>
@@ -554,6 +583,21 @@
               <FileName>ui_img_music_shuffle.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\assets\images\ui_img_music_shuffle.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wallpaper_spring.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\wallpapers\ui_img_wallpaper_spring.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wallpaper_summer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\wallpapers\ui_img_wallpaper_summer.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_wallpaper_winter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\wallpapers\ui_img_wallpaper_winter.c</FilePath>
             </File>
             <File>
               <FileName>ui_img_music_order.c</FileName>
@@ -859,6 +903,11 @@
               <FileName>settings_service.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\Service\settings_service.c</FilePath>
+            </File>
+            <File>
+              <FileName>wallpaper_service.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Service\wallpaper_service.c</FilePath>
             </File>
             <File>
               <FileName>pc_monitor_service.c</FileName>

@@ -1,4 +1,9 @@
+#include "ui_status_bar.h"
 #include "ui_settings.h"
+#include "ui_symbols.h"
+#include "ui_home.h"
+#include "ui_wallpapers.h"
+#include "wallpaper_service.h"
 #include "settings_service.h"
 #include "config_service.h"
 #include "wifi_service_port.h"
@@ -25,6 +30,7 @@ typedef enum
 {
     SETTINGS_DISPLAY,
     SETTINGS_SOUND,
+    SETTINGS_WALLPAPER,
     SETTINGS_WIFI,
     SETTINGS_WEATHER,
     SETTINGS_DEVICE,
@@ -41,6 +47,7 @@ typedef struct
 
 static void settings_create_display(void);
 static void settings_create_sound(void);
+static void settings_create_wallpaper(void);
 static void settings_create_wifi(void);
 static void settings_create_weather(void);
 static void settings_create_device(void);
@@ -48,8 +55,9 @@ static void settings_create_version(void);
 
 static const settings_category_descriptor_t categories[SETTINGS_CATEGORY_COUNT] =
 {
-    [SETTINGS_DISPLAY] = {"亮度", LV_SYMBOL_EYE_OPEN, settings_create_display},
+    [SETTINGS_DISPLAY] = {"亮度", UI_SYMBOL_BRIGHTNESS, settings_create_display},
     [SETTINGS_SOUND] = {"声音", LV_SYMBOL_BELL, settings_create_sound},
+    [SETTINGS_WALLPAPER] = {"壁纸", LV_SYMBOL_IMAGE, settings_create_wallpaper},
     [SETTINGS_WIFI] = {"Wi-Fi", LV_SYMBOL_WIFI, settings_create_wifi},
     [SETTINGS_WEATHER] = {"天气", SETTINGS_SYMBOL_CLOUD, settings_create_weather},
     [SETTINGS_DEVICE] = {"设备信息", LV_SYMBOL_SETTINGS, settings_create_device},
@@ -82,9 +90,33 @@ typedef struct
     bool weather_edit;
     uint32_t config_version;
     uint32_t editing_request;
+    lv_obj_t *wallpaper_preview;
+    lv_obj_t *wallpaper_preview_canvas;
+    lv_obj_t *wallpaper_preview_image;
+    lv_obj_t *wallpaper_preview_bar;
+    lv_obj_t *wallpaper_preview_card;
+    lv_obj_t *wallpaper_preview_clock;
+    lv_obj_t *wallpaper_preview_date;
+    lv_obj_t *wallpaper_preview_temperature;
+    lv_obj_t *wallpaper_preview_weather;
+    lv_obj_t *wallpaper_preview_divider;
+    lv_obj_t *wallpaper_preview_marks[4];
+    lv_obj_t *wallpaper_name;
+    lv_obj_t *wallpaper_status;
+    lv_obj_t *wallpaper_choices[WALLPAPER_BUILTIN_COUNT + 1U];
+    uint16_t wallpaper_candidate;
+    uint32_t wallpaper_version;
+    bool wallpaper_dirty;
 } ui_settings_context_t;
 
 static ui_settings_context_t ui;
+
+// 列表顺序与 EEPROM 编号分开，删除资源不复用旧编号。
+static const struct { uint16_t id; const char *name; } wallpaper_options[] =
+{
+    {0, "默认背景"}, {WALLPAPER_SPRING, "春日"}, {WALLPAPER_SUMMER, "夏日"},
+    {WALLPAPER_WINTER, "冬日"}
+};
 
 static void settings_show_category(settings_category_t category);
 
@@ -859,6 +891,207 @@ static void settings_create_version(void)
     device_info_row(card, "LVGL", version);
 }
 
+static void wallpaper_update_preview(void)
+{
+    const lv_img_dsc_t *image = ui_wallpaper_image(ui.wallpaper_candidate, false);
+    // 背景图片按预览区域缩放，使用图片控件而非解码整张截图。
+    lv_obj_t *picture = ui.wallpaper_preview_image;
+    if (image != NULL)
+    {
+        lv_img_set_src(picture, image);
+        lv_obj_clear_flag(picture, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_center(picture);
+    }
+    else lv_obj_add_flag(picture, LV_OBJ_FLAG_HIDDEN);
+    bool tinted = image != NULL;
+    // 仅更新候选预览，不修改实际桌面或全局状态栏模式。
+    lv_obj_set_style_border_width(ui.wallpaper_preview_canvas, tinted ? 0 : 1, 0);
+    lv_obj_set_style_border_color(ui.wallpaper_preview_canvas, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui.wallpaper_preview_bar, tinted ? UI_HOME_TINT_OPACITY : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(ui.wallpaper_preview_card, tinted ? UI_HOME_TINT_OPACITY : LV_OPA_TRANSP, 0);
+    lv_color_t primary = tinted ? lv_color_white() : lv_color_hex(SETTINGS_COLOR_BLUE);
+    lv_color_t secondary = lv_color_hex(tinted ? 0xE6EDF5 : SETTINGS_COLOR_MUTED);
+    lv_obj_set_style_text_color(ui.wallpaper_preview_clock, primary, 0);
+    lv_obj_set_style_text_color(ui.wallpaper_preview_temperature, primary, 0);
+    lv_obj_set_style_text_color(ui.wallpaper_preview_date, secondary, 0);
+    lv_obj_set_style_text_color(ui.wallpaper_preview_weather, secondary, 0);
+    lv_obj_set_style_bg_color(ui.wallpaper_preview_divider,
+        tinted ? lv_color_white() : lv_color_hex(SETTINGS_COLOR_BORDER), 0);
+    lv_obj_set_style_bg_opa(ui.wallpaper_preview_divider, tinted ? (lv_opa_t)64 : LV_OPA_COVER, 0);
+    for (unsigned i = 0; i < 4; i++)
+        lv_obj_set_style_bg_color(ui.wallpaper_preview_marks[i],
+            tinted ? lv_color_white() : lv_color_hex(SETTINGS_COLOR_MUTED), 0);
+    const char *name = wallpaper_options[0].name;
+    for (unsigned i = 0; i <= WALLPAPER_BUILTIN_COUNT; i++)
+        if (wallpaper_options[i].id == ui.wallpaper_candidate) name = wallpaper_options[i].name;
+    wallpaper_snapshot_t applied;
+    wallpaper_service_get_snapshot(&applied);
+    lv_label_set_text_fmt(ui.wallpaper_name, "%s%s",
+        ui.wallpaper_candidate == applied.builtin_id ? "当前：" : "预览：", name);
+    for (unsigned i = 0; i <= WALLPAPER_BUILTIN_COUNT; i++)
+    {
+        if (wallpaper_options[i].id == ui.wallpaper_candidate) lv_obj_add_state(ui.wallpaper_choices[i], LV_STATE_CHECKED);
+        else lv_obj_clear_state(ui.wallpaper_choices[i], LV_STATE_CHECKED);
+    }
+}
+
+static void wallpaper_selected(lv_event_t *event)
+{
+    ui.wallpaper_candidate = (uint16_t)(uintptr_t)lv_event_get_user_data(event);
+    ui.wallpaper_dirty = true;
+    wallpaper_update_preview();
+    lv_label_set_text(ui.wallpaper_status, "选择后点击应用");
+}
+
+static void wallpaper_apply_clicked(lv_event_t *event)
+{
+    bool reset = (uintptr_t)lv_event_get_user_data(event) != 0U;
+    uint16_t id = reset ? 0U : ui.wallpaper_candidate;
+    if (!wallpaper_service_apply(id))
+    {
+        lv_label_set_text(ui.wallpaper_status, "暂时无法保存，请稍后重试");
+        return;
+    }
+    ui.wallpaper_candidate = id;
+    ui.wallpaper_dirty = false;
+    wallpaper_update_preview();
+    ui_home_refresh_wallpaper();
+    lv_label_set_text(ui.wallpaper_status, "已应用，正在保存");
+}
+
+static void settings_create_wallpaper(void)
+{
+    wallpaper_snapshot_t snapshot;
+    wallpaper_service_get_snapshot(&snapshot);
+    ui.wallpaper_candidate = snapshot.builtin_id;
+    ui.wallpaper_dirty = false;
+    ui.wallpaper_version = UINT32_MAX;
+    ui.wallpaper_name = settings_label(ui.content, "", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
+    lv_obj_set_height(ui.wallpaper_name, 28);
+    ui.wallpaper_preview = lv_obj_create(ui.content);
+    lv_obj_remove_style_all(ui.wallpaper_preview);
+    lv_obj_set_size(ui.wallpaper_preview, lv_pct(100), 190);
+    lv_obj_set_style_bg_color(ui.wallpaper_preview, lv_color_hex(SETTINGS_COLOR_BG), 0);
+    lv_obj_set_style_bg_opa(ui.wallpaper_preview, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ui.wallpaper_preview, 8, 0);
+    lv_obj_clear_flag(ui.wallpaper_preview, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    // 缩小的桌面画布保持壁纸比例，预览文字保持 24px，不创建另一套主页。
+    ui.wallpaper_preview_canvas = lv_obj_create(ui.wallpaper_preview);
+    lv_obj_remove_style_all(ui.wallpaper_preview_canvas);
+    lv_obj_set_size(ui.wallpaper_preview_canvas, 306, 184);
+    lv_obj_center(ui.wallpaper_preview_canvas);
+    lv_obj_set_style_radius(ui.wallpaper_preview_canvas, 5, 0);
+    lv_obj_set_style_bg_color(ui.wallpaper_preview_canvas, lv_color_hex(SETTINGS_COLOR_BG), 0);
+    lv_obj_set_style_bg_opa(ui.wallpaper_preview_canvas, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(ui.wallpaper_preview_canvas, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *picture = lv_img_create(ui.wallpaper_preview_canvas);
+    ui.wallpaper_preview_image = picture;
+    lv_img_set_zoom(picture, 98); // 800×480 缩至约 306×184，不占第二份像素缓冲。
+    lv_obj_clear_flag(picture, LV_OBJ_FLAG_CLICKABLE);
+    ui.wallpaper_preview_bar = lv_obj_create(ui.wallpaper_preview_canvas);
+    lv_obj_remove_style_all(ui.wallpaper_preview_bar);
+    lv_obj_set_size(ui.wallpaper_preview_bar, lv_pct(100), 15);
+    lv_obj_set_style_bg_color(ui.wallpaper_preview_bar, lv_color_hex(UI_HOME_TINT_COLOR), 0);
+    lv_obj_clear_flag(ui.wallpaper_preview_bar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    // 微缩状态栏用标记表达指标，避免缩小字号或把真实定时器带入预览。
+    for (unsigned i = 0; i < 4; i++)
+    {
+        lv_obj_t *mark = lv_obj_create(ui.wallpaper_preview_bar);
+        ui.wallpaper_preview_marks[i] = mark;
+        lv_obj_remove_style_all(mark);
+        lv_obj_set_size(mark, i == 3 ? 32 : 24, 3);
+        lv_obj_set_pos(mark, i == 3 ? 266 : 8 + i * 35, 6);
+        lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    }
+    ui.wallpaper_preview_card = lv_obj_create(ui.wallpaper_preview_canvas);
+    lv_obj_remove_style_all(ui.wallpaper_preview_card);
+    lv_obj_set_size(ui.wallpaper_preview_card, 300, 72);
+    lv_obj_set_pos(ui.wallpaper_preview_card, 3, 24);
+    lv_obj_set_style_radius(ui.wallpaper_preview_card, 6, 0);
+    lv_obj_set_style_bg_color(ui.wallpaper_preview_card, lv_color_hex(UI_HOME_TINT_COLOR), 0);
+    lv_obj_clear_flag(ui.wallpaper_preview_card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    ui.wallpaper_preview_clock = settings_label(ui.wallpaper_preview_card, "12:00",
+        &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
+    lv_obj_set_pos(ui.wallpaper_preview_clock, 15, 5);
+    ui.wallpaper_preview_date = settings_label(ui.wallpaper_preview_card, "12月6日",
+        &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    lv_obj_set_pos(ui.wallpaper_preview_date, 15, 37);
+    ui.wallpaper_preview_divider = lv_obj_create(ui.wallpaper_preview_card);
+    lv_obj_remove_style_all(ui.wallpaper_preview_divider);
+    lv_obj_set_size(ui.wallpaper_preview_divider, 1, 46);
+    lv_obj_set_pos(ui.wallpaper_preview_divider, 154, 13);
+    lv_obj_clear_flag(ui.wallpaper_preview_divider, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *weather = lv_img_create(ui.wallpaper_preview_card);
+    lv_img_set_src(weather, &ui_img_icon_weather);
+    lv_img_set_zoom(weather, 171); // 48px 天气图标缩至 32px，保留原色。
+    lv_obj_set_pos(weather, 162, 12);
+    lv_obj_clear_flag(weather, LV_OBJ_FLAG_CLICKABLE);
+    ui.wallpaper_preview_temperature = settings_label(ui.wallpaper_preview_card, "24℃",
+        &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
+    lv_obj_set_pos(ui.wallpaper_preview_temperature, 218, 5);
+    ui.wallpaper_preview_weather = settings_label(ui.wallpaper_preview_card, "晴",
+        &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    lv_obj_set_pos(ui.wallpaper_preview_weather, 218, 37);
+    lv_obj_t *icons = settings_label(ui.wallpaper_preview_canvas,
+        LV_SYMBOL_SETTINGS "     " LV_SYMBOL_AUDIO "     " LV_SYMBOL_LIST,
+        &ui_font_chinese_24_4, SETTINGS_COLOR_BLUE);
+    lv_obj_align(icons, LV_ALIGN_BOTTOM_MID, 0, -30);
+    lv_obj_set_style_bg_color(icons, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(icons, LV_OPA_80, 0);
+
+    lv_obj_t *choices = lv_obj_create(ui.content);
+    lv_obj_remove_style_all(choices);
+    lv_obj_set_size(choices, lv_pct(100), 56);
+    lv_obj_set_flex_flow(choices, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(choices, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(choices, 12, 0);
+    lv_obj_clear_flag(choices, LV_OBJ_FLAG_SCROLLABLE);
+    for (unsigned i = 0; i <= WALLPAPER_BUILTIN_COUNT; i++)
+    {
+        lv_obj_t *button = lv_btn_create(choices);
+        ui.wallpaper_choices[i] = button;
+        lv_obj_remove_style_all(button);
+        lv_obj_set_size(button, 96, 56);
+        lv_obj_set_style_bg_color(button, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(button, 2, 0);
+        lv_obj_set_style_border_color(button, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
+        lv_obj_set_style_border_color(button, lv_color_hex(SETTINGS_COLOR_BLUE), LV_STATE_CHECKED);
+        lv_obj_set_style_radius(button, 6, 0);
+        lv_obj_add_event_cb(button, wallpaper_selected, LV_EVENT_CLICKED,
+                            (void *)(uintptr_t)wallpaper_options[i].id);
+        if (i == 0U)
+        {
+            lv_obj_t *label = settings_label(button, "默认", &ui_font_chinese_24_4, SETTINGS_COLOR_TEXT);
+            lv_obj_center(label);
+        }
+        else
+        {
+            lv_obj_t *image = lv_img_create(button);
+            lv_img_set_src(image, ui_wallpaper_image(wallpaper_options[i].id, true));
+            lv_obj_center(image);
+            lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+    lv_obj_t *actions = lv_obj_create(ui.content);
+    lv_obj_remove_style_all(actions);
+    lv_obj_set_size(actions, lv_pct(100), 38);
+    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *reset = reset_dialog_button(actions, "恢复默认", 128, false, wallpaper_apply_clicked);
+    // 用户数据区分恢复默认与应用当前候选，两者均走异步配置保存。
+    lv_obj_remove_event_cb(reset, wallpaper_apply_clicked);
+    lv_obj_add_event_cb(reset, wallpaper_apply_clicked, LV_EVENT_CLICKED, (void *)1);
+    lv_obj_align(reset, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *apply = reset_dialog_button(actions, "应用", 104, false, wallpaper_apply_clicked);
+    lv_obj_set_style_bg_color(apply, lv_color_hex(SETTINGS_COLOR_TINT), 0);
+    lv_obj_set_style_bg_color(apply, lv_palette_main(LV_PALETTE_BLUE), LV_STATE_PRESSED);
+    lv_obj_align(apply, LV_ALIGN_RIGHT_MID, 0, 0);
+    ui.wallpaper_status = settings_label(ui.content, "", &ui_font_chinese_24_4, SETTINGS_COLOR_MUTED);
+    lv_obj_set_height(ui.wallpaper_status, 28);
+    wallpaper_update_preview();
+}
+
 static void settings_show_category(settings_category_t category)
 {
     ui.category = category;
@@ -889,6 +1122,22 @@ static void settings_close(lv_event_t *event)
 static void settings_refresh(lv_timer_t *timer)
 {
     (void)timer;
+    if (ui.category == SETTINGS_WALLPAPER)
+    {
+        wallpaper_snapshot_t wallpaper;
+        wallpaper_service_get_snapshot(&wallpaper);
+        if (ui.wallpaper_version != wallpaper.version)
+        {
+            ui.wallpaper_version = wallpaper.version;
+            if (!ui.wallpaper_dirty)
+            {
+                ui.wallpaper_candidate = wallpaper.builtin_id;
+                wallpaper_update_preview();
+            }
+            static const char *statuses[] = {"选择后点击应用", "已应用，正在保存", "已保存，断电后保留", "已应用，保存失败"};
+            lv_label_set_text(ui.wallpaper_status, statuses[wallpaper.status]);
+        }
+    }
     settings_snapshot_t settings;
     wifi_service_snapshot_t wifi;
     settings_service_get_snapshot(&settings);
@@ -967,14 +1216,13 @@ void ui_settings_create(lv_obj_t *parent)
     settings_service_get_snapshot(&ui.settings);
     wifi_service_get_snapshot(&ui.wifi);
     ui.root = lv_obj_create(parent);
-    lv_obj_set_size(ui.root, lv_pct(100), lv_pct(92));
-    lv_obj_align(ui.root, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_color(ui.root, lv_color_hex(SETTINGS_COLOR_BG), 0);
     lv_obj_set_style_border_width(ui.root, 0, 0);
     lv_obj_set_style_radius(ui.root, 0, 0);
     lv_obj_set_style_pad_all(ui.root, 0, 0);
     lv_obj_clear_flag(ui.root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(ui.root, settings_root_deleted, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(ui.root);
 
     lv_obj_t *header = lv_obj_create(ui.root);
     lv_obj_set_size(header, 784, 42);
@@ -1021,14 +1269,14 @@ void ui_settings_create(lv_obj_t *parent)
     lv_obj_set_style_border_color(sidebar, lv_color_hex(SETTINGS_COLOR_BORDER), 0);
     lv_obj_set_style_radius(sidebar, 8, 0);
     lv_obj_set_style_pad_all(sidebar, 12, 0);
-    lv_obj_set_style_pad_row(sidebar, 8, 0);
+    lv_obj_set_style_pad_row(sidebar, 6, 0);
     lv_obj_set_flex_flow(sidebar, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(sidebar, LV_OBJ_FLAG_SCROLLABLE);
     for (uint8_t i = 0; i < SETTINGS_CATEGORY_COUNT; i++)
     {
         lv_obj_t *button = lv_btn_create(sidebar);
         ui.category_buttons[i] = button;
-        lv_obj_set_size(button, lv_pct(100), 50);
+        lv_obj_set_size(button, lv_pct(100), 44);
         lv_obj_set_style_bg_color(button, lv_color_white(), 0);
         lv_obj_set_style_bg_color(button, lv_color_hex(SETTINGS_COLOR_TINT), LV_STATE_CHECKED);
         lv_obj_set_style_border_width(button, 1, LV_STATE_CHECKED);

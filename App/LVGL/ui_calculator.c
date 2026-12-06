@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_calculator.h"
 
 #include <stdint.h>
@@ -347,8 +348,6 @@ void ui_calculator_create(lv_obj_t *parent)
     calculator_service_init(&calculator_context.calculator);
 
     calculator_context.root = lv_obj_create(parent);
-    lv_obj_set_size(calculator_context.root, lv_pct(100), lv_pct(92));
-    lv_obj_align(calculator_context.root, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_clear_flag(calculator_context.root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(calculator_context.root,
                               lv_color_hex(CALCULATOR_UI_BG_COLOR), 0);
@@ -362,6 +361,7 @@ void ui_calculator_create(lv_obj_t *parent)
                         ui_calculator_root_deleted_cb,
                         LV_EVENT_DELETE,
                         NULL);
+    ui_status_bar_attach_app(calculator_context.root);
 
     ui_calculator_create_header();
     ui_calculator_create_display();

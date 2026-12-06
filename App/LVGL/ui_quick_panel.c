@@ -1,4 +1,5 @@
 #include "ui_quick_panel.h"
+#include "ui_symbols.h"
 #include "settings_service.h"
 #include "ui_fonts.h"
 
@@ -107,7 +108,7 @@ static void volume_changed_cb(lv_event_t *event);
 
 static const quick_control_descriptor_t quick_controls[QUICK_CONTROL_COUNT] =
 {
-    [QUICK_CONTROL_BRIGHTNESS] = {LV_SYMBOL_EYE_OPEN, "亮度", 5, brightness_changed_cb},
+    [QUICK_CONTROL_BRIGHTNESS] = {UI_SYMBOL_BRIGHTNESS, "亮度", 5, brightness_changed_cb},
     [QUICK_CONTROL_VOLUME] = {LV_SYMBOL_BELL, "音量", 0, volume_changed_cb},
 };
 

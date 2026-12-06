@@ -15,6 +15,7 @@ extern "C" {
 #define ColorLightGray      (0xD3D3D3)  // 浅灰色
 
 void ui_home_create(lv_obj_t* parent);
+void ui_home_refresh_wallpaper(void);
 
 
 #ifdef __cplusplus

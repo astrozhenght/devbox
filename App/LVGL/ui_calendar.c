@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_calendar.h"
 #include "ui_fonts.h"
 #include "lvgl.h"
@@ -384,16 +385,15 @@ static void calendar_create_container(lv_obj_t* parent)
 {
     calendar_context.container = lv_obj_create(parent);
     lv_obj_remove_style_all(calendar_context.container);
-    lv_obj_set_size(calendar_context.container, lv_pct(100), lv_pct(92));
     lv_obj_set_style_border_width(calendar_context.container, 0, 0);
     lv_obj_set_style_pad_all(calendar_context.container, 8, 0);
     lv_obj_set_style_bg_opa(calendar_context.container, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(calendar_context.container, lv_color_hex(CALENDAR_COLOR_BG), 0);
     lv_obj_set_style_text_font(calendar_context.container, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_text_color(calendar_context.container, lv_color_hex(CALENDAR_COLOR_TEXT), 0);
-    lv_obj_set_y(calendar_context.container, lv_pct(8));
     lv_obj_clear_flag(calendar_context.container, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(calendar_context.container, calendar_deleted, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(calendar_context.container);
 }
 
 // 创建日历App-标题栏

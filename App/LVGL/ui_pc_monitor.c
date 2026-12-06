@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_pc_monitor.h"
 
 #include <stdio.h>
@@ -600,14 +601,13 @@ void ui_pc_monitor_create(lv_obj_t *parent)
     monitor_ui.rendered_version = UINT32_MAX;
     monitor_ui.rendered_sequence = UINT32_MAX;
     monitor_ui.root = pc_ui_panel(parent, false);
-    lv_obj_set_size(monitor_ui.root, lv_pct(100), lv_pct(92));
-    lv_obj_set_y(monitor_ui.root, lv_pct(8));
     lv_obj_set_style_bg_color(monitor_ui.root, lv_color_hex(PC_UI_BG_COLOR), 0);
     lv_obj_set_style_bg_opa(monitor_ui.root, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(monitor_ui.root, 8, 0);
     lv_obj_set_style_pad_gap(monitor_ui.root, 6, 0);
     lv_obj_set_grid_dsc_array(monitor_ui.root, columns, rows);
     lv_obj_add_event_cb(monitor_ui.root, pc_ui_root_deleted, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(monitor_ui.root);
 
     pc_ui_create_header(monitor_ui.root);
     pc_ui_create_metrics(monitor_ui.root);

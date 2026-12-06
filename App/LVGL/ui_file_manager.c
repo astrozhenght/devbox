@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_file_manager.h"
 #include "file_task.h"
 #include "ui_fonts.h"
@@ -589,8 +590,6 @@ static void ui_file_manager_create_internal(lv_obj_t *parent, const char *start_
     }
     init_styles();
     manager.root = lv_obj_create(parent);
-    lv_obj_set_size(manager.root, lv_pct(100), lv_pct(92));
-    lv_obj_set_y(manager.root, lv_pct(8));
     lv_obj_set_style_pad_all(manager.root, 8, 0);
     lv_obj_set_style_pad_row(manager.root, 4, 0);
     lv_obj_set_style_border_width(manager.root, 0, 0);
@@ -601,6 +600,7 @@ static void ui_file_manager_create_internal(lv_obj_t *parent, const char *start_
     lv_obj_clear_flag(manager.root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(manager.root, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_event_cb(manager.root, root_deleted, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(manager.root);
 
     lv_obj_t *toolbar = make_panel(manager.root);
     lv_obj_set_size(toolbar, lv_pct(100), 42);

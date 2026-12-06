@@ -24,6 +24,7 @@ static uint32_t next_request;
 static uint32_t validation_started;
 static bool candidate_available;
 static bool changing_weather;
+static bool storage_loaded;
 
 static bool ascii_token(const char *text)
 {
@@ -40,7 +41,13 @@ bool config_values_valid(const config_values_t *v)
         memchr(v->ssid, 0, sizeof(v->ssid)) == NULL ||
         memchr(v->password, 0, sizeof(v->password)) == NULL ||
         memchr(v->api_key, 0, sizeof(v->api_key)) == NULL ||
-        memchr(v->city_id, 0, sizeof(v->city_id)) == NULL) return false;
+        memchr(v->city_id, 0, sizeof(v->city_id)) == NULL ||
+        memchr(v->wallpaper.path, 0, sizeof(v->wallpaper.path)) == NULL ||
+        v->wallpaper.source > 2U || v->wallpaper.fit != 0U) return false;
+    const config_wallpaper_t *wallpaper = &v->wallpaper;
+    if (wallpaper->source == 0U && (wallpaper->builtin_id || wallpaper->path[0])) return false;
+    if (wallpaper->source == 1U && (!wallpaper->builtin_id || wallpaper->path[0])) return false;
+    if (wallpaper->source == 2U && (wallpaper->builtin_id || !wallpaper->path[0])) return false;
     if ((v->flags & CONFIG_WIFI) ? !v->ssid[0] : (v->ssid[0] || v->password[0])) return false;
     for (const char *p = v->ssid; *p; p++) if ((uint8_t)*p < 32U || *p == 127) return false;
     for (const char *p = v->password; *p; p++) if ((uint8_t)*p < 32U || *p == 127) return false;
@@ -67,6 +74,7 @@ void config_service_get_snapshot(config_snapshot_t *snapshot)
 bool config_service_create(void)
 {
     memset(&state, 0, sizeof(state));
+    storage_loaded = false;
     state.status = CONFIG_LOADING;
     jobs = xQueueCreateStatic(1, sizeof(config_job_t), queue_storage, &queue_control);
     return jobs != NULL;
@@ -207,6 +215,8 @@ static bool submit_control(job_kind_t kind)
     taskENTER_CRITICAL();
     if (state.busy || !state.loaded) {taskEXIT_CRITICAL(); return false;}
     job.kind = kind;
+    // 恢复网络/天气配置时保留壁纸；损坏记录只能使用已知的安全默认值。
+    if (kind == JOB_RESET) job.values.wallpaper = state.values.wallpaper;
     if (++next_request == 0U) ++next_request;
     job.id = next_request;
     if (xQueueSend(jobs, &job, 0) != pdPASS) {taskEXIT_CRITICAL(); return false;}
@@ -220,6 +230,34 @@ static bool submit_control(job_kind_t kind)
 }
 bool config_service_request_reset(void) {return submit_control(JOB_RESET);}
 bool config_service_request_reload(void) {return submit_control(JOB_LOAD);}
+
+bool config_service_request_wallpaper(const config_wallpaper_t *wallpaper, uint32_t *request_id)
+{
+    config_job_t job = {0};
+    if (wallpaper == NULL || request_id == NULL) return false;
+    taskENTER_CRITICAL();
+    if (!state.loaded || state.busy || candidate_available || state.status == CONFIG_CORRUPT ||
+        state.status == CONFIG_UNSUPPORTED || (state.status == CONFIG_STORAGE_ERROR && !storage_loaded))
+    {
+        taskEXIT_CRITICAL();
+        return false;
+    }
+    job.kind = JOB_SAVE;
+    job.values = state.values;
+    job.values.wallpaper = *wallpaper;
+    if (!config_values_valid(&job.values)) {taskEXIT_CRITICAL(); return false;}
+    memcpy(job.city_name, state.city_name, sizeof(job.city_name));
+    if (++next_request == 0U) ++next_request;
+    job.id = next_request;
+    if (xQueueSend(jobs, &job, 0) != pdPASS) {taskEXIT_CRITICAL(); return false;}
+    *request_id = job.id;
+    state.request_id = job.id;
+    state.busy = true;
+    state.status = CONFIG_SAVING;
+    state.version++;
+    taskEXIT_CRITICAL();
+    return true;
+}
 
 void config_service_cancel_validation(uint32_t id)
 {
@@ -248,11 +286,15 @@ static void perform_job(config_job_t *job)
         !strcmp(before.values.ssid, job->values.ssid) &&
         !strcmp(before.values.password, job->values.password) &&
         !strcmp(before.values.api_key, job->values.api_key) &&
-        !strcmp(before.values.city_id, job->values.city_id);
+        !strcmp(before.values.city_id, job->values.city_id) &&
+        before.values.wallpaper.source == job->values.wallpaper.source &&
+        before.values.wallpaper.fit == job->values.wallpaper.fit &&
+        before.values.wallpaper.builtin_id == job->values.wallpaper.builtin_id &&
+        !strcmp(before.values.wallpaper.path, job->values.wallpaper.path);
     if (job->kind == JOB_LOAD) status = config_store_load(&job->values);
     // 相同配置只发布完成，不消耗 EEPROM 擦写寿命。
     else if (unchanged) status = CONFIG_SAVED;
-    else status = (job->kind == JOB_RESET ? config_store_reset() : config_store_save(&job->values)) ?
+    else status = (job->kind == JOB_RESET ? config_store_reset_wallpaper(&job->values.wallpaper) : config_store_save(&job->values)) ?
                   CONFIG_SAVED : CONFIG_STORAGE_ERROR;
     taskENTER_CRITICAL();
     state.status = status;
@@ -261,6 +303,7 @@ static void perform_job(config_job_t *job)
     state.completed_id = job->id;
     if (status == CONFIG_READY || status == CONFIG_EMPTY || status == CONFIG_SAVED)
     {
+        storage_loaded = true;
         bool weather_changed = strcmp(state.values.api_key, job->values.api_key) ||
                                strcmp(state.values.city_id, job->values.city_id);
         state.values = job->values;
@@ -272,6 +315,7 @@ static void perform_job(config_job_t *job)
         if (job->city_name[0]) memcpy(state.city_name, job->city_name, sizeof(state.city_name));
         candidate_available = false;
     }
+    else if (job->kind == JOB_LOAD) storage_loaded = false;
     state.version++;
     taskEXIT_CRITICAL();
     memset(job, 0, sizeof(*job));

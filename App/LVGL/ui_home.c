@@ -1,4 +1,7 @@
 #include "ui_home.h"
+#include "ui_status_bar.h"
+#include "wallpaper_service.h"
+#include "ui_wallpapers.h"
 #include <stdio.h>   // snprintf()、sprintf()
 #include "wifi_service_port.h"
 #include "ui_calendar.h"
@@ -80,11 +83,14 @@ typedef struct
 {
     lv_obj_t* root_obj;                   // 一级根对象
     lv_obj_t* system_status_bar;          // 二级状态栏
+    lv_obj_t *status_bar_background;      // 全宽顶部底衬，不受桌面网格边距影响
     lv_obj_t *status_bar_touch_area;      // 覆盖屏幕顶部边缘的透明下拉触摸区
     lv_point_t pull_start;
     bool pulling;
     lv_obj_t* datetime_weather;           // 二级时间和天气面板
     lv_obj_t* app_launcher;               // 二级应用启动器
+    uint32_t wallpaper_version;
+    bool wallpaper_ready;
     lv_obj_t* status_bar_cpu_usage_label; // 三级
     lv_obj_t* status_bar_cpu_ram_divider; // CPU与RAM分隔线
     lv_obj_t* status_bar_ram_usage_label; // 三级
@@ -99,6 +105,7 @@ typedef struct
     lv_obj_t* tw_date_label;              // 三级
     lv_obj_t* tw_weather_icon;            // 三级
     lv_obj_t* tw_temperature_label;       // 当前温度数值
+    lv_obj_t *tw_temperature_unit;        // 与温度一起切换配色，字号保持不变
     lv_obj_t* tw_weather_text_label;      // 当前天气现象
     lv_timer_t* refresh_timer;            // 定时器
     lv_style_t style_btn_normal;          // 样式，按钮正常样式
@@ -119,14 +126,36 @@ static void ui_home_format_time(char* out, uint8_t hour, uint8_t minute);
 static lv_obj_t *ui_home_create_root(lv_obj_t *parent);
 static lv_obj_t *ui_home_create_status_divider(lv_obj_t *parent);
 static void ui_home_configure_layout(void);
-static void ui_home_style_card(lv_obj_t *card);
 static void ui_home_update_system_monitor(void);
 static void ui_home_update_wifi_icon(void)
 {
     wifi_service_snapshot_t wifi;
     wifi_service_get_snapshot(&wifi);
+    bool dark = ui_status_bar_is_dark_home();
     lv_obj_set_style_text_color(home_context.status_bar_wifi_icon,
-        lv_color_hex(wifi.connected ? HOME_UI_PRIMARY_BLUE : 0xA5AFBC), 0);
+        lv_color_hex(dark ? 0xFFFFFF : (wifi.connected ? HOME_UI_PRIMARY_BLUE : 0xA5AFBC)), 0);
+    lv_obj_set_style_text_opa(home_context.status_bar_wifi_icon,
+        dark && !wifi.connected ? LV_OPA_60 : LV_OPA_COVER, 0);
+}
+
+static void ui_home_update_status_colors(lv_event_t *event)
+{
+    LV_UNUSED(event);
+    bool dark = ui_status_bar_is_dark_home();
+    lv_color_t text = lv_color_hex(dark ? 0xFFFFFF : HOME_UI_MUTED_COLOR);
+    lv_obj_set_style_text_color(home_context.status_bar_cpu_usage_label, text, 0);
+    lv_obj_set_style_text_color(home_context.status_bar_ram_usage_label, text, 0);
+    lv_obj_set_style_text_color(home_context.status_bar_fps_label, text, 0);
+    lv_obj_set_style_text_color(home_context.status_bar_time_label,
+        dark ? lv_color_white() : lv_color_hex(HOME_UI_PRIMARY_BLUE), 0);
+    lv_obj_t *dividers[] = {home_context.status_bar_cpu_ram_divider,
+                            home_context.status_bar_ram_fps_divider};
+    for (unsigned i = 0; i < 2; i++)
+    {
+        lv_obj_set_style_bg_color(dividers[i], text, 0);
+        lv_obj_set_style_bg_opa(dividers[i], dark ? (lv_opa_t)64 : LV_OPA_70, 0);
+    }
+    ui_home_update_wifi_icon();
 }
 static void ui_home_status_bar_event_cb(lv_event_t *event);
 
@@ -183,6 +212,18 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
     time_service_datetime_t datetime = {0};
     time_service_get_datetime(&datetime); // 从RTC读取日期和时间
 
+    // App 从屏幕高度的 8% 处开始，底衬覆盖其上方整条区域，不留圆角缺口。
+    home_context.status_bar_background = lv_obj_create(parent);
+    lv_obj_remove_style_all(home_context.status_bar_background);
+    lv_obj_add_flag(home_context.status_bar_background, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_clear_flag(home_context.status_bar_background, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(home_context.status_bar_background, -8, -8);
+    lv_obj_set_size(home_context.status_bar_background,
+                   lv_disp_get_hor_res(NULL), ui_status_bar_get_height(lv_disp_get_ver_res(NULL)));
+    lv_obj_set_style_bg_color(home_context.status_bar_background, lv_color_white(), 0);
+    lv_obj_set_style_radius(home_context.status_bar_background, 0, 0);
+    ui_status_bar_bind(home_context.status_bar_background);
+
     home_context.system_status_bar = lv_obj_create(parent);
     /* 手势必须停在状态栏，否则 LVGL 会直接交给更上层的根对象。 */
     lv_obj_clear_flag(home_context.system_status_bar,
@@ -202,7 +243,8 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
     /* 状态栏有 8px 页面边距；独立触摸区覆盖 y=0..37，且不遮挡 App 顶栏。 */
     home_context.status_bar_touch_area = lv_obj_create(lv_scr_act());
     lv_obj_remove_style_all(home_context.status_bar_touch_area);
-    lv_obj_set_size(home_context.status_bar_touch_area, lv_pct(100), 38);
+    lv_obj_set_size(home_context.status_bar_touch_area, lv_pct(100),
+                   ui_status_bar_get_height(lv_disp_get_ver_res(NULL)));
     lv_obj_set_pos(home_context.status_bar_touch_area, 0, 0);
     lv_obj_clear_flag(home_context.status_bar_touch_area,
                       LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -288,17 +330,9 @@ static void ui_home_create_status_bar(lv_obj_t *parent)
     lv_label_set_long_mode(home_context.status_bar_time_label, LV_LABEL_LONG_CLIP);
     /* 固定列内右侧留白较多，整体右移使时间右缘贴近“返回主页”按钮。 */
     lv_obj_set_style_translate_x(home_context.status_bar_time_label, 6, 0);
-}
-
-// 为主页信息区域提供统一的白色圆角卡片样式
-static void ui_home_style_card(lv_obj_t *card)
-{
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(card, lv_color_hex(HOME_UI_CARD_COLOR), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, lv_color_hex(HOME_UI_BORDER_COLOR), 0);
-    lv_obj_set_style_radius(card, 8, 0);
+    lv_obj_add_event_cb(home_context.status_bar_background,
+                        ui_home_update_status_colors, LV_EVENT_VALUE_CHANGED, NULL);
+    ui_home_update_status_colors(NULL);
 }
 
 static void ui_home_set_weather_icon(uint8_t weather_code)
@@ -331,11 +365,14 @@ static void ui_home_create_datetime_weather_panel(lv_obj_t *parent)
     lv_obj_t *weather_icon_slot;
     lv_obj_t *weather_info;
     lv_obj_t *temperature_row;
-    lv_obj_t *temperature_unit;
     time_service_get_datetime(&datetime); // 从RTC读取日期和时间
 
     home_context.datetime_weather = lv_obj_create(parent);
-    ui_home_style_card(home_context.datetime_weather);
+    // 时间和天气直接叠在壁纸上，容器只承担布局，不绘制卡片背景。
+    lv_obj_clear_flag(home_context.datetime_weather, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_opa(home_context.datetime_weather, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(home_context.datetime_weather, 0, 0);
+    lv_obj_set_style_radius(home_context.datetime_weather, 0, 0);
     lv_obj_set_style_pad_all(home_context.datetime_weather, 0, 0);
 
     home_context.time_group = lv_obj_create(home_context.datetime_weather);
@@ -433,10 +470,10 @@ static void ui_home_create_datetime_weather_panel(lv_obj_t *parent)
                                 lv_color_hex(HOME_UI_PRIMARY_BLUE), 0);
     lv_label_set_text(home_context.tw_temperature_label, "16");
 
-    temperature_unit = lv_label_create(temperature_row);
-    lv_obj_set_style_text_font(temperature_unit, &ui_font_chinese_24_4, 0);
-    lv_obj_set_style_text_color(temperature_unit, lv_color_hex(HOME_UI_PRIMARY_BLUE), 0);
-    lv_label_set_text(temperature_unit, "℃");
+    home_context.tw_temperature_unit = lv_label_create(temperature_row);
+    lv_obj_set_style_text_font(home_context.tw_temperature_unit, &ui_font_chinese_24_4, 0);
+    lv_obj_set_style_text_color(home_context.tw_temperature_unit, lv_color_hex(HOME_UI_PRIMARY_BLUE), 0);
+    lv_label_set_text(home_context.tw_temperature_unit, "℃");
 
     home_context.tw_weather_text_label = lv_label_create(weather_info);
     lv_obj_set_style_text_font(home_context.tw_weather_text_label, &ui_font_chinese_24_4, 0);
@@ -781,7 +818,9 @@ static void ui_home_create_app_launcher(lv_obj_t *parent)
 
         /* 白色圆角小框既是图标背景，也是该应用唯一的触摸热区。 */
         lv_obj_set_size(item->button_icon, 72, 72);
-        lv_obj_clear_flag(item->button_icon, LV_OBJ_FLAG_EVENT_BUBBLE);
+        // 图标底座只用于点击，禁止弹性滚动及滚动条，避免误拖后出现细竖条。
+        lv_obj_clear_flag(item->button_icon, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollbar_mode(item->button_icon, LV_SCROLLBAR_MODE_OFF);
         lv_obj_set_style_bg_color(item->button_icon, lv_color_hex(HOME_UI_CARD_COLOR), 0);
         lv_obj_set_style_bg_opa(item->button_icon, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(item->button_icon, 1, 0);
@@ -914,6 +953,7 @@ static void ui_home_update_system_monitor(void)
 // 定时调度入口，定时器1s
 static void ui_home_refresh_timer_cb(lv_timer_t* t)
 {
+    ui_home_refresh_wallpaper();
     LV_UNUSED(t);
     ui_home_update_system_monitor();
     ui_home_update_wifi_icon();
@@ -997,6 +1037,45 @@ static void ui_home_format_time(char* out, uint8_t hour, uint8_t minute)
     sprintf(out, "%02d:%02d", hour, minute);
 }
 
+void ui_home_refresh_wallpaper(void)
+{
+    if (home_context.root_obj == NULL) return;
+    wallpaper_snapshot_t snapshot;
+    wallpaper_service_get_snapshot(&snapshot);
+    if (home_context.wallpaper_ready && home_context.wallpaper_version == snapshot.version) return;
+    home_context.wallpaper_ready = true;
+    home_context.wallpaper_version = snapshot.version;
+    const lv_img_dsc_t *image = ui_wallpaper_image(snapshot.builtin_id, false);
+    // 原图作为根对象背景，不参与网格布局，也不改变图标的点击范围。
+    lv_obj_set_style_bg_img_src(home_context.root_obj, image, 0);
+    lv_obj_set_style_bg_img_opa(home_context.root_obj, image ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    // 静态半透明卡片提高壁纸上的对比度，不改变布局，也不处理天气图标像素。
+    bool tinted = image != NULL;
+    lv_obj_set_style_bg_color(home_context.datetime_weather, lv_color_hex(UI_HOME_TINT_COLOR), 0);
+    lv_obj_set_style_bg_opa(home_context.datetime_weather, tinted ? UI_HOME_TINT_OPACITY : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(home_context.datetime_weather, tinted ? 12 : 0, 0);
+    lv_obj_set_style_shadow_width(home_context.datetime_weather, 0, 0);
+    lv_color_t primary = tinted ? lv_color_white() : lv_color_hex(HOME_UI_PRIMARY_BLUE);
+    lv_color_t secondary = lv_color_hex(tinted ? 0xE6EDF5 : HOME_UI_MUTED_COLOR);
+    lv_obj_set_style_text_color(home_context.tw_time_label, primary, 0);
+    lv_obj_set_style_text_color(home_context.tw_temperature_label, primary, 0);
+    lv_obj_set_style_text_color(home_context.tw_temperature_unit, primary, 0);
+    lv_obj_set_style_text_color(home_context.tw_date_label, secondary, 0);
+    lv_obj_set_style_text_color(home_context.tw_weather_text_label, secondary, 0);
+    lv_obj_set_style_bg_color(home_context.datetime_divider,
+        tinted ? lv_color_white() : lv_color_hex(HOME_UI_BORDER_COLOR), 0);
+    lv_obj_set_style_bg_opa(home_context.datetime_divider, tinted ? (lv_opa_t)64 : LV_OPA_COVER, 0);
+    // 由状态栏模块保留 App 的浅色底衬，并同步主页/App 的文字颜色。
+    ui_status_bar_set_home_wallpaper(tinted);
+    lv_obj_set_style_bg_opa(home_context.system_status_bar, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(home_context.system_status_bar, 0, 0);
+    for (unsigned i = 0; i < APP_COUNT; i++)
+    {
+        lv_obj_t *label = home_context.app_items[i].button_label;
+        lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
+    }
+}
+
 static lv_obj_t *ui_home_create_root(lv_obj_t *parent)
 {
     lv_obj_t *root = lv_obj_create(parent);
@@ -1032,5 +1111,6 @@ void ui_home_create(lv_obj_t* parent)
     ui_home_create_datetime_weather_panel(home_context.root_obj);  // 创建时间和天气面板
     ui_home_create_app_launcher(home_context.root_obj);            // 创建应用启动器
     ui_home_configure_layout(); // 配置整体布局
+    ui_home_refresh_wallpaper();
 }
 

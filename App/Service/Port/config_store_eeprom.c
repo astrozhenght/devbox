@@ -12,7 +12,7 @@ static uint32_t sequence;
 static bool writable;
 static int unknown_slot;
 static uint32_t unknown_sequence;
-typedef char slot_size_check[(32 + 242 + 218 + 4 + 16 == SLOT_SIZE) ? 1 : -1];
+typedef char slot_size_check[(32 + 376 + 84 + 4 + 16 == SLOT_SIZE) ? 1 : -1];
 
 static uint32_t read32(const uint8_t *p)
 {
@@ -45,10 +45,12 @@ static bool decode(config_values_t *values)
     static const unsigned caps[] = {33, 65, 96, 48};
     char *fields[] = {values->ssid, values->password, values->api_key, values->city_id};
     uint32_t crc = crc32(record, CRC_OFFSET);
-    if (memcmp(record, "DBCF", 4) || record[4] != 1 || record[5] != 0 ||
-        record[6] != 32 || record[7] != 0 || record[16] != 242 || record[17] != 0 ||
+    unsigned version = record[4];
+    unsigned payload = version == 1U ? 242U : 376U;
+    if (memcmp(record, "DBCF", 4) || (version != 1U && version != 2U) || record[5] != 0 ||
+        record[6] != 32 || record[7] != 0 || record[16] != (payload & 255U) || record[17] != (payload >> 8) ||
         record[18] != 0 || record[19] != 2 || !zeros(record + 24, 8) ||
-        !zeros(record + 274, 218) || read32(record + CRC_OFFSET) != crc ||
+        !zeros(record + 32U + payload, CRC_OFFSET - 32U - payload) || read32(record + CRC_OFFSET) != crc ||
         memcmp(record + COMMIT_OFFSET, "CMIT", 4) ||
         read32(record + 500) != read32(record + 8) ||
         read32(record + 504) != crc || read32(record + 508) != ~crc) return false;
@@ -60,6 +62,17 @@ static bool decode(config_values_t *values)
         if (length >= caps[i] || memchr(record + offsets[i], 0, length) != NULL ||
             !zeros(record + offsets[i] + length, caps[i] - length)) return false;
         memcpy(fields[i], record + offsets[i], length);
+    }
+    if (version == 2U)
+    {
+        // 按字节解码，EEPROM 布局不依赖 C 结构体的填充和对齐。
+        values->wallpaper.source = record[274];
+        values->wallpaper.fit = record[275];
+        values->wallpaper.builtin_id = record[276] | ((uint16_t)record[277] << 8);
+        unsigned length = record[278] | ((unsigned)record[279] << 8);
+        if (length >= sizeof(values->wallpaper.path) || memchr(record + 280, 0, length) ||
+            !zeros(record + 280 + length, 128U - length)) return false;
+        memcpy(values->wallpaper.path, record + 280, length);
     }
     return config_values_valid(values);
 }
@@ -85,7 +98,7 @@ config_status_t config_store_load(config_values_t *values)
         bool erased = true;
         for (unsigned i = 0; i < SLOT_SIZE; i++) if (record[i] != 0xFF) erased = false;
         if (!erased) blank = false;
-        if (!memcmp(record, "DBCF", 4) && (record[4] != 1 || record[5] != 0))
+        if (!memcmp(record, "DBCF", 4) && ((record[4] != 1 && record[4] != 2) || record[5] != 0))
         {
             unknown = true;
             uint32_t next = read32(record + 8);
@@ -125,7 +138,7 @@ bool config_store_save(const config_values_t *values)
     uint16_t base = slot * SLOT_SIZE;
     memset(record, 0, sizeof(record));
     memcpy(record, "DBCF", 4);
-    record[4] = 1; record[6] = 32; record[16] = 242; record[19] = 2;
+    record[4] = 2; record[6] = 32; record[16] = 0x78; record[17] = 1; record[19] = 2;
     write32(record + 8, sequence + 1U);
     write32(record + 12, values->flags);
     for (unsigned i = 0; i < 4; i++)
@@ -134,6 +147,14 @@ bool config_store_save(const config_values_t *values)
         record[20 + i] = length;
         memcpy(record + offsets[i], fields[i], length);
     }
+    record[274] = values->wallpaper.source;
+    record[275] = values->wallpaper.fit;
+    record[276] = (uint8_t)values->wallpaper.builtin_id;
+    record[277] = (uint8_t)(values->wallpaper.builtin_id >> 8);
+    unsigned path_length = strlen(values->wallpaper.path);
+    record[278] = (uint8_t)path_length;
+    record[279] = (uint8_t)(path_length >> 8);
+    memcpy(record + 280, values->wallpaper.path, path_length);
     uint32_t crc = crc32(record, CRC_OFFSET);
     write32(record + CRC_OFFSET, crc);
     memcpy(record + COMMIT_OFFSET, "CMIT", 4);
@@ -156,9 +177,10 @@ bool config_store_save(const config_values_t *values)
     return true;
 }
 
-bool config_store_reset(void)
+bool config_store_reset_wallpaper(const config_wallpaper_t *wallpaper)
 {
     config_values_t empty = {0};
+    if (wallpaper != NULL) empty.wallpaper = *wallpaper;
     // 显式复位仍采用事务提交，已有有效槽在新记录提交前不被破坏。
     if (!bsp_eeprom_init()) return false;
     if (unknown_slot >= 0 && (active_slot < 0 || unknown_sequence == sequence ||
@@ -170,4 +192,9 @@ bool config_store_reset(void)
     }
     writable = true;
     return config_store_save(&empty);
+}
+
+bool config_store_reset(void)
+{
+    return config_store_reset_wallpaper(NULL);
 }

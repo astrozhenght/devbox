@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_music.h"
 #include "music_service.h"
 #include "settings_service.h"
@@ -1235,8 +1236,6 @@ void ui_music_create(lv_obj_t *parent)
 {
     if (ui.root != NULL) return;
     ui.root = panel(parent);
-    lv_obj_set_size(ui.root, lv_pct(100), lv_pct(92));
-    lv_obj_set_y(ui.root, lv_pct(8));
     lv_obj_set_style_border_width(ui.root, 0, 0);
     lv_obj_set_style_radius(ui.root, 0, 0);
     lv_obj_set_style_bg_color(ui.root, lv_color_hex(0xF5F7FA), 0);
@@ -1245,6 +1244,7 @@ void ui_music_create(lv_obj_t *parent)
     lv_obj_set_flex_flow(ui.root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ui.root, 8, 0);
     lv_obj_add_event_cb(ui.root, deleted_cb, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(ui.root);
     lv_obj_t *header = panel(ui.root);
     lv_obj_remove_style_all(header);
     lv_obj_clear_flag(header, LV_OBJ_FLAG_SCROLLABLE);

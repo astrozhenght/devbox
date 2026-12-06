@@ -7,11 +7,20 @@
 #define CONFIG_WEATHER 2U
 typedef struct
 {
+    uint8_t source;       // 0=默认背景，1=内置资源，2=SD文件（后续扩展）。
+    uint8_t fit;
+    uint16_t builtin_id;
+    char path[128];
+} config_wallpaper_t;
+
+typedef struct
+{
     uint32_t flags;
     char ssid[33];
     char password[65];
     char api_key[96];
     char city_id[48];
+    config_wallpaper_t wallpaper;
 } config_values_t;
 
 typedef enum
@@ -44,6 +53,7 @@ bool config_service_request_weather(const char *key, const char *city_id);
 bool config_service_save_unverified(void);
 bool config_service_request_reset(void);
 bool config_service_request_reload(void);
+bool config_service_request_wallpaper(const config_wallpaper_t *wallpaper, uint32_t *request_id);
 void config_service_cancel_validation(uint32_t request_id);
 const char *config_service_status_text(config_status_t status);
 void config_service_poll(uint32_t now_ms);

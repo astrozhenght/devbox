@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_weather.h"
 #include "weather_service.h"
 #include "weather_config.h"
@@ -189,12 +190,13 @@ static void update(lv_timer_t *timer)
 void ui_weather_create(lv_obj_t *parent)
 {
     if(weather_ui.root){lv_obj_move_foreground(weather_ui.root);return;}
-    weather_ui.root=panel(parent,false);lv_obj_set_size(weather_ui.root,lv_pct(100),lv_pct(92));
-    lv_obj_set_y(weather_ui.root,lv_pct(8));lv_obj_set_style_pad_all(weather_ui.root,8,0);
+    weather_ui.root=panel(parent,false);
+    lv_obj_set_style_pad_all(weather_ui.root,8,0);
     lv_obj_set_style_bg_opa(weather_ui.root,LV_OPA_COVER,0);lv_obj_set_style_bg_color(weather_ui.root,lv_color_hex(BG),0);
     lv_obj_set_style_text_font(weather_ui.root,&ui_font_chinese_24_4,0);
     lv_obj_set_style_text_color(weather_ui.root,lv_color_hex(TEXT),0);
     lv_obj_add_event_cb(weather_ui.root,root_deleted,LV_EVENT_DELETE,NULL);
+    ui_status_bar_attach_app(weather_ui.root);
     static const lv_coord_t cols[]={LV_GRID_FR(1),LV_GRID_TEMPLATE_LAST};
     static const lv_coord_t rows[]={42,104,LV_GRID_FR(1),32,LV_GRID_TEMPLATE_LAST};
     lv_obj_set_grid_dsc_array(weather_ui.root,cols,rows);

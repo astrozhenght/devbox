@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include <stdio.h>
 #include <string.h>
 #include "ui_uart_terminal.h"
@@ -544,8 +545,6 @@ static void ui_uart_terminal_update_connection(void)
 static void ui_uart_terminal_create_container(lv_obj_t* parent)
 {
     uart_context.container = uart_ui_panel(parent, false);
-    lv_obj_set_size(uart_context.container, lv_pct(100), lv_pct(92));
-    lv_obj_set_y(uart_context.container, lv_pct(8));
     lv_obj_set_style_pad_all(uart_context.container, 8, 0);
     lv_obj_set_style_bg_opa(uart_context.container, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(uart_context.container, lv_color_hex(UART_UI_BG), 0);
@@ -553,6 +552,7 @@ static void ui_uart_terminal_create_container(lv_obj_t* parent)
     lv_obj_set_style_text_color(uart_context.container, lv_color_hex(UART_UI_TEXT), 0);
     lv_obj_set_flex_flow(uart_context.container, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_event_cb(uart_context.container, ui_uart_terminal_deleted, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(uart_context.container);
 }
 
 static void ui_uart_terminal_create_title_bar(void)

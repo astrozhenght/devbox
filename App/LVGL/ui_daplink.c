@@ -1,3 +1,4 @@
+#include "ui_status_bar.h"
 #include "ui_daplink.h"
 
 #include <stdio.h>
@@ -1146,14 +1147,13 @@ void ui_daplink_create(lv_obj_t *parent)
     restore = dap_programmer_get_status(&programmer) &&
               programmer.firmware_path[0] != '\0';
     daplink_context.root = ui_daplink_create_panel(parent, false);
-    lv_obj_set_size(daplink_context.root, lv_pct(100), lv_pct(92));
-    lv_obj_set_y(daplink_context.root, lv_pct(8));
     lv_obj_set_style_pad_all(daplink_context.root, 8, 0);
     lv_obj_set_style_bg_color(daplink_context.root, lv_color_hex(DAP_UI_BG_COLOR), 0);
     lv_obj_set_style_bg_opa(daplink_context.root, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(daplink_context.root, &ui_font_chinese_24_4, 0);
     lv_obj_set_grid_dsc_array(daplink_context.root, one_col, root_rows);
     lv_obj_add_event_cb(daplink_context.root, ui_daplink_root_deleted_cb, LV_EVENT_DELETE, NULL);
+    ui_status_bar_attach_app(daplink_context.root);
 
     header = ui_daplink_create_panel(daplink_context.root, false);
     ui_daplink_grid_cell(header, 0, 0, 1);
