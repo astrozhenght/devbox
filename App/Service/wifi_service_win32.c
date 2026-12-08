@@ -20,6 +20,11 @@ bool time_service_parse_sntp_response(const char *response, time_service_datetim
 
 
 // 读取本地日期和时间
+bool time_service_is_initialized(void)
+{
+    return true;
+}
+
 bool time_service_get_datetime(time_service_datetime_t *datetime)
 {
     if (bsp_rtc_get_datetime((bsp_rtc_datetime_t *)datetime) == BSP_OK)

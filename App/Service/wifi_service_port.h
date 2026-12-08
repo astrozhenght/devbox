@@ -77,6 +77,8 @@ extern volatile wifi_service_diagnostics_t wifi_diagnostics;
 
 bool time_service_parse_sntp_response(const char *response,time_service_datetime_t *time);
 bool time_service_get_datetime(time_service_datetime_t *datetime);
+// 区分有效 RTC 与尚未完成首次校时的默认日期。
+bool time_service_is_initialized(void);
 bool time_service_set_datetime(const time_service_datetime_t *datetime);
 bool wifi_service_enqueue_command(uint8_t command);
 bool wifi_service_enqueue_request(const wifi_service_request_t *request);

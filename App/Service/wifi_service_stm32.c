@@ -81,7 +81,13 @@ bool time_service_parse_sntp_response(const char *response, time_service_datetim
     return true;   // 成功
 }
 
-// 从RTC读取日期和时间
+// 用 RTC 备份标志判断是否已完成首次校时。
+bool time_service_is_initialized(void)
+{
+    return !bsp_rtc_require_init();
+}
+
+// 一次读取完整日期时间，跨午夜时不会由 UI 拼出不一致的日期。
 bool time_service_get_datetime(time_service_datetime_t *datetime)
 {
     if (bsp_rtc_get_datetime((bsp_rtc_datetime_t *)datetime) == BSP_OK)

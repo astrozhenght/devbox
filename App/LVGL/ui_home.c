@@ -10,6 +10,7 @@
 #include "ui_uart_terminal.h"
 #include "ui_file_manager.h"
 #include "ui_calculator.h"
+#include "ui_clock.h"
 #include "ui_daplink.h"
 #include "ui_pc_monitor.h"
 #include "ui_music.h"
@@ -40,6 +41,7 @@ typedef enum
     APP_CALENDAR,
     APP_CALCULATOR,
     APP_PC_MONITOR,
+    APP_CLOCK,
     APP_COUNT
 } ui_home_app_id_t;
 
@@ -59,6 +61,7 @@ typedef struct
  */
 static const ui_home_app_descriptor_t app_descriptors[APP_COUNT] =
 {
+    [APP_CLOCK] = {"时间", "TIME", &ui_img_icon_time, true, 3, 1},
     [APP_UART_TERMINAL] = {"串口助手",     "UART",  &ui_img_icon_uart,     true,  0, 0},
     [APP_FILE_MANAGER]  = {"文件管理",     "FILE",  &ui_img_icon_filemanager, true,  1, 0},
     [APP_SETTINGS]      = {"设置",         "SET",   &ui_img_icon_setting,  true,  5, 0},
@@ -798,6 +801,30 @@ static void ui_home_create_app_launcher(lv_obj_t *parent)
     lv_obj_set_style_text_font(home_context.app_items[APP_PC_MONITOR].button_label,
                                &ui_font_chinese_24_4, 0);
 
+    home_context.app_items[APP_CLOCK].button = lv_btn_create(home_context.app_launcher);
+    lv_obj_add_style(home_context.app_items[APP_CLOCK].button,
+                     &home_context.style_btn_normal, 0);
+    home_context.app_items[APP_CLOCK].button_icon = lv_obj_create(
+        home_context.app_items[APP_CLOCK].button);
+    lv_obj_set_style_pad_all(home_context.app_items[APP_CLOCK].button_icon, 0, 0);
+#ifdef APP_USE_TEXT
+    home_context.app_items[APP_CLOCK].button_icon_label = lv_label_create(
+        home_context.app_items[APP_CLOCK].button_icon);
+    lv_obj_set_style_text_font(home_context.app_items[APP_CLOCK].button_icon_label,
+                               &ui_font_chinese_24_4, 0);
+    lv_obj_center(home_context.app_items[APP_CLOCK].button_icon_label);
+#else
+    home_context.app_items[APP_CLOCK].button_icon_img = lv_img_create(
+        home_context.app_items[APP_CLOCK].button_icon);
+    lv_img_set_src(home_context.app_items[APP_CLOCK].button_icon_img,
+                   &ui_img_icon_time);
+    lv_obj_center(home_context.app_items[APP_CLOCK].button_icon_img);
+#endif
+    home_context.app_items[APP_CLOCK].button_label = lv_label_create(
+        home_context.app_items[APP_CLOCK].button);
+    lv_obj_set_style_text_font(home_context.app_items[APP_CLOCK].button_label,
+                               &ui_font_chinese_24_4, 0);
+
     /*
      * 在所有对象创建完成后统一应用网格位置和状态样式。
      * 这样新增应用时只需补充描述表和对象，不会遗漏文字颜色、按下反馈或禁用状态。
@@ -924,6 +951,10 @@ static void ui_home_app_click_event_cb(lv_event_t *event)
     else if (target == home_context.app_items[APP_CALCULATOR].button_icon)
     {
         ui_calculator_create(lv_scr_act());
+    }
+    else if (target == home_context.app_items[APP_CLOCK].button_icon)
+    {
+        ui_clock_create(lv_scr_act());
     }
     else if (target == home_context.app_items[APP_PC_MONITOR].button_icon)
     {
