@@ -59,6 +59,7 @@ static bsp_lcd_context_t lcd_context = {
 
 static TIM_HandleTypeDef backlight_timer;
 static uint8_t backlight_brightness;
+static bool backlight_released;
 
 // LCD 面板与 LTDC 的固定硬件配置，初始化后保持只读
 static const platform_ltdc_config_t ltdc_config = {
@@ -132,6 +133,8 @@ static bool bsp_lcd_backlight_init(void)
 bsp_status_t bsp_lcd_init(void)
 {
     HAL_StatusTypeDef status;
+    // 上电先保持 PWM 为零，亮度恢复和首帧绘制都在背光关闭期间完成。
+    backlight_released = false;
 
     if (!bsp_lcd_backlight_init())
     {
@@ -140,11 +143,8 @@ bsp_status_t bsp_lcd_init(void)
     status = platform_ltdc_init(&ltdc_config);
     platform_dma2d_init();
 
-    // LTDC在初始化之后，上电的瞬间会有一个短暂的白屏，
-    // 即使一开始就将背光引脚拉低并且屏幕背光引脚用电阻下拉还是会有这个现象，
-    // 如果需要消除这个现象，可以在初始化完毕之后，进行一个短暂的延时再打开背光
-    HAL_Delay(200);    // 延时200ms
-    bsp_lcd_set_backlight(true); // 打开背光
+    // 此处只记录初始亮度，UI 完成壁纸加载和首帧换屏后再释放背光。
+    bsp_lcd_set_backlight(true);
 
     if (status != HAL_OK)
     {
@@ -167,7 +167,8 @@ bool bsp_lcd_set_brightness(uint8_t percent)
     {
         return false;
     }
-    pulse = ((LCD_BACKLIGHT_PWM_PERIOD + 1U) * percent) / 100U;
+    // 启动阶段仍接受设置服务恢复的亮度，禁止提前显示默认背景。
+    pulse = backlight_released ? ((LCD_BACKLIGHT_PWM_PERIOD + 1U) * percent) / 100U : 0U;
     __HAL_TIM_SET_COMPARE(&backlight_timer, LCD_BACKLIGHT_TIMER_CHANNEL, pulse);
     backlight_brightness = percent;
     return true;
@@ -176,6 +177,13 @@ bool bsp_lcd_set_brightness(uint8_t percent)
 uint8_t bsp_lcd_get_brightness(void)
 {
     return backlight_brightness;
+}
+
+void bsp_lcd_release_backlight(void)
+{
+    // 使用已恢复的亮度，避免点亮瞬间先跳到 100%。仅由 UI 任务在启动时调用。
+    backlight_released = true;
+    (void)bsp_lcd_set_brightness(backlight_brightness);
 }
 
 /***************************************************************************************************************
