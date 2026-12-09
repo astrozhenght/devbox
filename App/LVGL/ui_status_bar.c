@@ -109,3 +109,10 @@ bool ui_status_bar_is_dark_home(void)
 {
     return background != NULL && home_wallpaper && !app_active;
 }
+
+bool ui_status_bar_uses_light_text(void)
+{
+    if (background == NULL) return false;
+    if (!app_active) return home_wallpaper;
+    return lv_color_brightness(lv_obj_get_style_bg_color(background, LV_PART_MAIN)) < 128U;
+}

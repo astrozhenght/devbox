@@ -5,11 +5,11 @@
 #include "environment_service.h"
 #include <string.h>
 
-#define CLOCK_COLOR_BG      0xF5F7FAU
-#define CLOCK_COLOR_TEXT    0x243247U
-#define CLOCK_COLOR_MUTED   0x69788BU
-#define CLOCK_COLOR_BORDER  0xEDF0F4U
-#define CLOCK_COLOR_BLUE    0x2196F3U
+#define CLOCK_COLOR_BG      0x121417U
+#define CLOCK_COLOR_TEXT    0xF2F4F7U
+#define CLOCK_COLOR_MUTED   0xAAB4C2U
+#define CLOCK_COLOR_BORDER  0x303640U
+#define CLOCK_COLOR_BLUE    0x64B5F6U
 
 typedef struct
 {
@@ -37,9 +37,9 @@ static void clock_update_week(unsigned weekday)
         bool today = weekday == i + 1U;
         bool passed = weekday > i + 1U;
         lv_obj_set_style_bg_color(clock_context.week_cells[i],
-            today ? lv_palette_main(LV_PALETTE_GREEN) : lv_color_hex(passed ? 0xEEF6F1 : 0xF0F3F6), 0);
+            today ? lv_palette_main(LV_PALETTE_GREEN) : lv_color_hex(passed ? 0x20382B : 0x272C33), 0);
         lv_obj_set_style_text_color(clock_context.week_cells[i],
-            lv_color_hex(today ? 0xFFFFFF : passed ? 0x285E46 : 0x586675), 0);
+            lv_color_hex(today ? 0xFFFFFF : passed ? 0xB0CDBA : 0xAAB4C2), 0);
         if (today) lv_obj_clear_flag(clock_context.week_marks[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(clock_context.week_marks[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -178,7 +178,7 @@ static lv_obj_t *clock_card(lv_obj_t *parent)
 {
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_remove_style_all(card);
-    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2026), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(CLOCK_COLOR_BORDER), 0);
@@ -190,6 +190,7 @@ static lv_obj_t *clock_card(lv_obj_t *parent)
 static lv_obj_t *clock_create_environment_card(lv_obj_t *parent, const char *title, const char *unit, uint32_t color)
 {
     lv_obj_t *card = clock_card(parent);
+    lv_obj_set_style_bg_color(card, lv_color_hex(color == CLOCK_COLOR_BLUE ? 0x192735 : 0x172B29), 0);
     lv_obj_set_flex_grow(card, 1);
     lv_obj_set_height(card, lv_pct(100));
     lv_obj_t *label = clock_label(card, title, &ui_font_chinese_24_4, CLOCK_COLOR_MUTED);
@@ -269,13 +270,13 @@ void ui_clock_create(lv_obj_t *parent)
     lv_obj_t *header = lv_obj_create(root);
     lv_obj_remove_style_all(header);
     lv_obj_set_grid_cell(header, LV_GRID_ALIGN_STRETCH, 0, 2, LV_GRID_ALIGN_STRETCH, 0, 1);
-    lv_obj_t *label = clock_label(header, "时间", &ui_font_chinese_24_4, 0xE91E63);
+    lv_obj_t *label = clock_label(header, "时间", &ui_font_chinese_24_4, 0xF48FB1);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 10, 0);
     lv_obj_t *home = lv_btn_create(header);
     lv_obj_remove_style_all(home);
     lv_obj_set_size(home, 112, 38);
     lv_obj_align(home, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_set_style_bg_color(home, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(home, lv_color_hex(0x262C34), 0);
     lv_obj_set_style_bg_opa(home, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(home, 6, 0);
     lv_obj_set_style_border_width(home, 1, 0);
@@ -292,13 +293,13 @@ void ui_clock_create(lv_obj_t *parent)
     lv_obj_t *card = clock_card(root);
     lv_obj_set_grid_cell(card, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 1, 1);
     clock_context.time_label = clock_label(card, "--:--", &ui_font_chinese_144_4, CLOCK_COLOR_BLUE);
-    lv_obj_set_size(clock_context.time_label, 410, 150);
-    lv_obj_align(clock_context.time_label, LV_ALIGN_LEFT_MID, 0, -6);
+    lv_obj_set_size(clock_context.time_label, 410, ui_font_chinese_144_4.line_height);
+    lv_obj_align(clock_context.time_label, LV_ALIGN_LEFT_MID, 0, 0);
     clock_context.date_label = clock_label(card, "", &ui_font_chinese_48_4, CLOCK_COLOR_TEXT);
     // 日期与星期整体居中，两行共享左缘并保留均匀留白。
-    lv_obj_align(clock_context.date_label, LV_ALIGN_TOP_LEFT, 480, 42);
-    clock_context.weekday_label = clock_label(card, "", &ui_font_chinese_48_4, CLOCK_COLOR_MUTED);
-    lv_obj_align(clock_context.weekday_label, LV_ALIGN_TOP_LEFT, 480, 108);
+    lv_obj_align(clock_context.date_label, LV_ALIGN_TOP_LEFT, 480, 60);
+    clock_context.weekday_label = clock_label(card, "", &ui_font_chinese_48_4, 0xB6BEC9);
+    lv_obj_align(clock_context.weekday_label, LV_ALIGN_TOP_LEFT, 480, 126);
     // 秒数固定在分钟右下侧，与日期组错开，避免数字变化推动其他控件。
     clock_context.seconds_label = clock_label(card, "", &ui_font_chinese_48_4, CLOCK_COLOR_BLUE);
     lv_obj_set_width(clock_context.seconds_label, 62);
@@ -311,7 +312,7 @@ void ui_clock_create(lv_obj_t *parent)
     lv_obj_set_flex_flow(environment_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(environment_row, 12, 0);
     clock_context.temperature_label = clock_create_environment_card(environment_row, "温度", "℃", CLOCK_COLOR_BLUE);
-    clock_context.humidity_label = clock_create_environment_card(environment_row, "相对湿度", "%", 0x009688);
+    clock_context.humidity_label = clock_create_environment_card(environment_row, "相对湿度", "%", 0x5DD6BE);
     clock_context.status_label = clock_label(header, "", &ui_font_chinese_24_4, CLOCK_COLOR_MUTED);
     lv_obj_align(clock_context.status_label, LV_ALIGN_LEFT_MID, 80, 0);
     clock_create_week_progress(root);

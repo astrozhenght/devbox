@@ -13,4 +13,6 @@ void ui_status_bar_bind(lv_obj_t *background);
 void ui_status_bar_attach_app(lv_obj_t *page);
 void ui_status_bar_set_home_wallpaper(bool enabled);
 bool ui_status_bar_is_dark_home(void);
+// 状态栏随深色 App 切换浅色文字，关闭 App 后重新匹配桌面背景。
+bool ui_status_bar_uses_light_text(void);
 #endif

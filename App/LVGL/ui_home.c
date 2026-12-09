@@ -134,7 +134,7 @@ static void ui_home_update_wifi_icon(void)
 {
     wifi_service_snapshot_t wifi;
     wifi_service_get_snapshot(&wifi);
-    bool dark = ui_status_bar_is_dark_home();
+    bool dark = ui_status_bar_uses_light_text();
     lv_obj_set_style_text_color(home_context.status_bar_wifi_icon,
         lv_color_hex(dark ? 0xFFFFFF : (wifi.connected ? HOME_UI_PRIMARY_BLUE : 0xA5AFBC)), 0);
     lv_obj_set_style_text_opa(home_context.status_bar_wifi_icon,
@@ -144,7 +144,7 @@ static void ui_home_update_wifi_icon(void)
 static void ui_home_update_status_colors(lv_event_t *event)
 {
     LV_UNUSED(event);
-    bool dark = ui_status_bar_is_dark_home();
+    bool dark = ui_status_bar_uses_light_text();
     lv_color_t text = lv_color_hex(dark ? 0xFFFFFF : HOME_UI_MUTED_COLOR);
     lv_obj_set_style_text_color(home_context.status_bar_cpu_usage_label, text, 0);
     lv_obj_set_style_text_color(home_context.status_bar_ram_usage_label, text, 0);
