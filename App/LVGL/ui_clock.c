@@ -270,7 +270,11 @@ void ui_clock_create(lv_obj_t *parent)
     lv_obj_t *header = lv_obj_create(root);
     lv_obj_remove_style_all(header);
     lv_obj_set_grid_cell(header, LV_GRID_ALIGN_STRETCH, 0, 2, LV_GRID_ALIGN_STRETCH, 0, 1);
-    lv_obj_t *label = clock_label(header, "时间", &ui_font_chinese_24_4, 0xF48FB1);
+    lv_obj_t *label = lv_label_create(header);
+    lv_obj_set_style_text_font(label, &ui_font_chinese_24_4, 0);
+    lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_PINK), 0);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text_static(label, "时间");
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 10, 0);
     lv_obj_t *home = lv_btn_create(header);
     lv_obj_remove_style_all(home);

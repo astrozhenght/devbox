@@ -1,4 +1,5 @@
 #include "usbd_dap.h"
+#include "usbd_shortcut_hid.h"
 
 #include <string.h>
 
@@ -6,7 +7,7 @@
 #include "usbd_ctlreq.h"
 #include "usbd_ioreq.h"
 
-#define USBD_DAP_CONFIG_DESC_SIZE 98U
+#define USBD_DAP_CONFIG_DESC_SIZE (98U + 9U + 9U + 7U)
 #define USBD_DAP_OS_STRING_SIZE   18U
 #define USBD_CDC_COMM_INTERFACE   1U
 #define USBD_CDC_DATA_INTERFACE   2U
@@ -17,7 +18,7 @@
 
 typedef struct
 {
-    uint8_t alternate_setting[3];
+    uint8_t alternate_setting[USBD_MAX_NUM_INTERFACES];
     uint8_t line_coding[7];
     uint16_t control_line_state;
 } usbd_dap_handle_t;
@@ -70,7 +71,7 @@ __ALIGN_BEGIN static uint8_t dap_config_descriptor[USBD_DAP_CONFIG_DESC_SIZE] __
 {
     0x09U, USB_DESC_TYPE_CONFIGURATION,
     LOBYTE(USBD_DAP_CONFIG_DESC_SIZE), HIBYTE(USBD_DAP_CONFIG_DESC_SIZE),
-    0x03U, 0x01U, USBD_IDX_CONFIG_STR, 0x80U, 0xFAU,
+    USBD_MAX_NUM_INTERFACES, 0x01U, USBD_IDX_CONFIG_STR, 0x80U, 0xFAU,
 
     0x09U, USB_DESC_TYPE_INTERFACE,
     0x00U, 0x00U, 0x02U,
@@ -96,7 +97,14 @@ __ALIGN_BEGIN static uint8_t dap_config_descriptor[USBD_DAP_CONFIG_DESC_SIZE] __
     0x07U, USB_DESC_TYPE_ENDPOINT, USBD_PC_MONITOR_OUT_EP, 0x02U,
     LOBYTE(USBD_PC_MONITOR_PACKET_SIZE), HIBYTE(USBD_PC_MONITOR_PACKET_SIZE), 0x00U,
     0x07U, USB_DESC_TYPE_ENDPOINT, USBD_PC_MONITOR_IN_EP, 0x02U,
-    LOBYTE(USBD_PC_MONITOR_PACKET_SIZE), HIBYTE(USBD_PC_MONITOR_PACKET_SIZE), 0x00U
+    LOBYTE(USBD_PC_MONITOR_PACKET_SIZE), HIBYTE(USBD_PC_MONITOR_PACKET_SIZE), 0x00U,
+
+    // 键盘与媒体键共用 IN 端点，通过 Report ID 区分。
+    0x09U, USB_DESC_TYPE_INTERFACE,
+    USBD_SHORTCUT_HID_INTERFACE, 0x00U, 0x01U, 0x03U, 0x00U, 0x00U, 0x00U,
+    USBD_SHORTCUT_HID_DESCRIPTOR_BYTES,
+    0x07U, USB_DESC_TYPE_ENDPOINT, USBD_SHORTCUT_HID_IN_EP, 0x03U,
+    USBD_SHORTCUT_HID_PACKET_SIZE, 0x00U, 0x04U
 };
 
 __ALIGN_BEGIN static uint8_t dap_qualifier_descriptor[USB_LEN_DEV_QUALIFIER_DESC] __ALIGN_END =
@@ -251,11 +259,11 @@ static uint8_t usbd_dap_init(USBD_HandleTypeDef *device, uint8_t config_index)
                         USBD_PC_MONITOR_PACKET_SIZE) != USBD_OK) ||
         (USBD_LL_OpenEP(device, USBD_PC_MONITOR_IN_EP,
                         USBD_EP_TYPE_BULK,
-                        USBD_PC_MONITOR_PACKET_SIZE) != USBD_OK))
+                        USBD_PC_MONITOR_PACKET_SIZE) != USBD_OK) ||
+        (USBD_LL_OpenEP(device, USBD_SHORTCUT_HID_IN_EP,
+                        USBD_EP_TYPE_INTR, USBD_SHORTCUT_HID_PACKET_SIZE) != USBD_OK))
     {
-        USBD_free(handle);
-        device->pClassData = NULL;
-        dap_device = NULL;
+        (void)usbd_dap_deinit(device, config_index);
         return USBD_FAIL;
     }
 
@@ -264,6 +272,8 @@ static uint8_t usbd_dap_init(USBD_HandleTypeDef *device, uint8_t config_index)
     device->ep_in[USBD_PC_MONITOR_CMD_EP & 0x0FU].is_used = 1U;
     device->ep_out[USBD_PC_MONITOR_OUT_EP & 0x0FU].is_used = 1U;
     device->ep_in[USBD_PC_MONITOR_IN_EP & 0x0FU].is_used = 1U;
+    device->ep_in[USBD_SHORTCUT_HID_IN_EP & 0x0FU].is_used = 1U;
+    usbd_shortcut_hid_reset(device);
     usbd_dap_arm_receive();
     usbd_pc_monitor_arm_receive();
     return USBD_OK;
@@ -272,6 +282,8 @@ static uint8_t usbd_dap_init(USBD_HandleTypeDef *device, uint8_t config_index)
 static uint8_t usbd_dap_deinit(USBD_HandleTypeDef *device, uint8_t config_index)
 {
     (void)config_index;
+    usbd_shortcut_hid_reset(NULL);
+    (void)USBD_LL_CloseEP(device, USBD_SHORTCUT_HID_IN_EP);
     (void)USBD_LL_CloseEP(device, USBD_DAP_OUT_EP);
     (void)USBD_LL_CloseEP(device, USBD_DAP_IN_EP);
     (void)USBD_LL_CloseEP(device, USBD_PC_MONITOR_CMD_EP);
@@ -282,6 +294,7 @@ static uint8_t usbd_dap_deinit(USBD_HandleTypeDef *device, uint8_t config_index)
     device->ep_in[USBD_PC_MONITOR_CMD_EP & 0x0FU].is_used = 0U;
     device->ep_out[USBD_PC_MONITOR_OUT_EP & 0x0FU].is_used = 0U;
     device->ep_in[USBD_PC_MONITOR_IN_EP & 0x0FU].is_used = 0U;
+    device->ep_in[USBD_SHORTCUT_HID_IN_EP & 0x0FU].is_used = 0U;
 
     if (device->pClassData != NULL)
     {
@@ -296,6 +309,13 @@ static uint8_t usbd_dap_setup(USBD_HandleTypeDef *device, USBD_SetupReqTypedef *
 {
     usbd_dap_handle_t *handle = (usbd_dap_handle_t *)device->pClassData;
     uint8_t interface = (uint8_t)request->wIndex;
+
+    if (request->wIndex == USBD_SHORTCUT_HID_INTERFACE &&
+        ((request->bmRequest & USB_REQ_TYPE_MASK) == USB_REQ_TYPE_CLASS ||
+         request->bRequest == USB_REQ_GET_DESCRIPTOR))
+    {
+        return usbd_shortcut_hid_setup(device, request);
+    }
 
     if (handle == NULL)
     {
@@ -325,7 +345,7 @@ static uint8_t usbd_dap_setup(USBD_HandleTypeDef *device, USBD_SetupReqTypedef *
         switch (request->bRequest)
         {
             case USB_REQ_GET_INTERFACE:
-                if (interface < 3U)
+                if (interface < USBD_MAX_NUM_INTERFACES)
                 {
                     (void)USBD_CtlSendData(device,
                                            &handle->alternate_setting[interface], 1U);
@@ -334,7 +354,8 @@ static uint8_t usbd_dap_setup(USBD_HandleTypeDef *device, USBD_SetupReqTypedef *
                 break;
 
             case USB_REQ_SET_INTERFACE:
-                if (interface < 3U)
+                if (interface < USBD_MAX_NUM_INTERFACES &&
+                    (interface != USBD_SHORTCUT_HID_INTERFACE || request->wValue == 0U))
                 {
                     handle->alternate_setting[interface] = (uint8_t)request->wValue;
                     return USBD_OK;
@@ -355,6 +376,11 @@ static uint8_t usbd_dap_setup(USBD_HandleTypeDef *device, USBD_SetupReqTypedef *
 static uint8_t usbd_dap_data_in(USBD_HandleTypeDef *device, uint8_t endpoint)
 {
     (void)device;
+    if ((endpoint & 0x0FU) == (USBD_SHORTCUT_HID_IN_EP & 0x0FU))
+    {
+        usbd_shortcut_hid_data_in();
+        return USBD_OK;
+    }
     if (((endpoint & 0x0FU) == (USBD_PC_MONITOR_IN_EP & 0x0FU)) ||
         ((endpoint & 0x0FU) == (USBD_PC_MONITOR_CMD_EP & 0x0FU)))
     {

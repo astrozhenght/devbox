@@ -18,6 +18,17 @@
 #define PC_UI_WARNING_COLOR  0xF59E0B
 #define PC_UI_DANGER_COLOR   0xD94757
 #define PC_UI_TITLE_COLOR    0xE91E63
+#define PC_UI_CONNECTED_COLOR 0x66BB6A
+
+// 浅色沿用原有默认样式，深色只覆盖本页控件的颜色。
+#define PC_UI_DARK_STATE     LV_STATE_USER_1
+#define PC_UI_DARK_BG        0x121417
+#define PC_UI_DARK_CARD      0x1E2229
+#define PC_UI_DARK_BORDER    0x353C47
+#define PC_UI_DARK_TEXT      0xF1F4F8
+#define PC_UI_DARK_MUTED     0xAAB6C6
+#define PC_UI_DARK_TRACK     0x394352
+#define PC_UI_DARK_RAM       0xBA9BFA
 
 typedef struct
 {
@@ -27,12 +38,14 @@ typedef struct
     lv_obj_t *model_label;
     lv_obj_t *detail_label;
     uint32_t accent_color;
+    uint32_t rendered_color;
 } pc_ui_metric_t;
 
 typedef struct
 {
     lv_obj_t *root;
     lv_obj_t *connection_label;
+    lv_obj_t *connection_dot;
     pc_ui_metric_t cpu;
     pc_ui_metric_t ram;
     pc_ui_metric_t gpu;
@@ -47,6 +60,31 @@ typedef struct
 } ui_pc_monitor_context_t;
 
 static ui_pc_monitor_context_t monitor_ui;
+// 独立于页面生命周期，同一次开机内保留选择，重启后默认深色。
+static bool dark_mode = true;
+
+static void pc_ui_set_dark_state(lv_obj_t *obj)
+{
+    if (dark_mode)
+        lv_obj_add_state(obj, PC_UI_DARK_STATE);
+    else
+        lv_obj_clear_state(obj, PC_UI_DARK_STATE);
+
+    // LVGL 的对象状态不会继承，逐层更新，保留图表数据和刷新定时器。
+    uint32_t count = lv_obj_get_child_cnt(obj);
+    for (uint32_t i = 0; i < count; i++)
+        pc_ui_set_dark_state(lv_obj_get_child(obj, i));
+}
+
+static void pc_ui_theme_clicked(lv_event_t *event)
+{
+    lv_obj_t *label = lv_event_get_user_data(event);
+    dark_mode = !dark_mode;
+    lv_label_set_text_static(label, dark_mode ? "浅色" : "深色");
+    pc_ui_set_dark_state(monitor_ui.root);
+    // 状态栏位于页面外，重新同步当前页面底色和文字对比度。
+    ui_status_bar_attach_app(monitor_ui.root);
+}
 
 static lv_obj_t *pc_ui_panel(lv_obj_t *parent, bool card)
 {
@@ -60,6 +98,8 @@ static lv_obj_t *pc_ui_panel(lv_obj_t *parent, bool card)
         lv_obj_set_style_bg_opa(object, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(object, 1, 0);
         lv_obj_set_style_border_color(object, lv_color_hex(PC_UI_BORDER_COLOR), 0);
+        lv_obj_set_style_bg_color(object, lv_color_hex(PC_UI_DARK_CARD), PC_UI_DARK_STATE);
+        lv_obj_set_style_border_color(object, lv_color_hex(PC_UI_DARK_BORDER), PC_UI_DARK_STATE);
         lv_obj_set_style_radius(object, 8, 0);
         lv_obj_set_style_pad_all(object, 8, 0);
     }
@@ -72,6 +112,8 @@ static lv_obj_t *pc_ui_label(lv_obj_t *parent, const char *text, uint32_t color)
 
     lv_label_set_text(label, text);
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    if (color == PC_UI_TEXT_COLOR)
+        lv_obj_set_style_text_color(label, lv_color_hex(PC_UI_DARK_TEXT), PC_UI_DARK_STATE);
     lv_obj_set_style_text_font(label, &ui_font_chinese_24_4, 0);
     return label;
 }
@@ -79,15 +121,14 @@ static lv_obj_t *pc_ui_label(lv_obj_t *parent, const char *text, uint32_t color)
 static lv_obj_t *pc_ui_small_label(lv_obj_t *parent, const char *text,
                                    uint32_t color)
 {
-    lv_obj_t *label = lv_label_create(parent);
-
-    lv_label_set_text(label, text);
-    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_obj_t *label = pc_ui_label(parent, text, color);
+    if (color == PC_UI_MUTED_COLOR)
+        lv_obj_set_style_text_color(label, lv_color_hex(PC_UI_DARK_MUTED), PC_UI_DARK_STATE);
     lv_obj_set_style_text_font(label, &ui_font_chinese_20, 0);
     return label;
 }
 
-static lv_obj_t *pc_ui_button(lv_obj_t *parent, const char *text)
+static lv_obj_t *pc_ui_button(lv_obj_t *parent, const char *text, lv_color_t pressed)
 {
     lv_obj_t *button = lv_btn_create(parent);
     lv_obj_t *label;
@@ -98,12 +139,15 @@ static lv_obj_t *pc_ui_button(lv_obj_t *parent, const char *text)
     lv_obj_set_style_radius(button, 6, 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(button, lv_color_white(), 0);
-    lv_obj_set_style_bg_color(button, lv_palette_main(LV_PALETTE_RED),
-                              LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(button, lv_color_hex(PC_UI_DARK_CARD), PC_UI_DARK_STATE);
+    lv_obj_set_style_bg_color(button, pressed, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(button, pressed, PC_UI_DARK_STATE | LV_STATE_PRESSED);
     lv_obj_set_style_border_width(button, 1, 0);
     lv_obj_set_style_border_color(button, lv_color_hex(PC_UI_BORDER_COLOR), 0);
+    lv_obj_set_style_border_color(button, lv_color_hex(PC_UI_DARK_BORDER), PC_UI_DARK_STATE);
     lv_obj_set_style_text_font(button, &ui_font_chinese_24_4, 0);
     lv_obj_set_style_text_color(button, lv_color_hex(PC_UI_TEXT_COLOR), 0);
+    lv_obj_set_style_text_color(button, lv_color_hex(PC_UI_DARK_TEXT), PC_UI_DARK_STATE);
     lv_obj_set_style_text_color(button, lv_color_white(), LV_STATE_PRESSED);
 
     label = lv_label_create(button);
@@ -123,6 +167,26 @@ static void pc_ui_root_deleted(lv_event_t *event)
     if (lv_event_get_target(event) != monitor_ui.root) return;
     if (monitor_ui.refresh_timer != NULL) lv_timer_del(monitor_ui.refresh_timer);
     memset(&monitor_ui, 0, sizeof(monitor_ui));
+}
+
+static void pc_ui_set_metric_color(pc_ui_metric_t *metric, uint32_t color)
+{
+    if (metric->rendered_color == color) return;
+    metric->rendered_color = color;
+
+    // 两种状态同时更新，切换主题时即使没有新数据也能保留当前告警色。
+    uint32_t dark = color;
+    if (color == PC_UI_RAM_COLOR) dark = PC_UI_DARK_RAM;
+    if (color == PC_UI_MUTED_COLOR) dark = PC_UI_DARK_MUTED;
+    for (unsigned int i = 0; i < 2; i++)
+    {
+        lv_state_t state = i == 0 ? LV_STATE_DEFAULT : PC_UI_DARK_STATE;
+        lv_color_t tint = lv_color_hex(i == 0 ? color : dark);
+        lv_obj_set_style_arc_color(metric->arc, tint, LV_PART_INDICATOR | state);
+        lv_obj_set_style_bg_color(metric->arc, tint, LV_PART_KNOB | state);
+        lv_obj_set_style_outline_color(metric->arc, tint, LV_PART_KNOB | state);
+        lv_obj_set_style_text_color(metric->value_label, tint, state);
+    }
 }
 
 static pc_ui_metric_t pc_ui_create_metric(lv_obj_t *parent, const char *title,
@@ -149,27 +213,27 @@ static pc_ui_metric_t pc_ui_create_metric(lv_obj_t *parent, const char *title,
     lv_obj_clear_flag(metric.arc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(metric.arc, 8, LV_PART_MAIN);
     lv_obj_set_style_arc_color(metric.arc, lv_color_hex(0xE6EBF1), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(metric.arc, lv_color_hex(PC_UI_DARK_TRACK), PC_UI_DARK_STATE);
     lv_obj_set_style_arc_width(metric.arc, 11, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(metric.arc, lv_color_hex(accent_color),
-                               LV_PART_INDICATOR);
     lv_obj_remove_style(metric.arc, NULL, LV_PART_KNOB);
     lv_obj_set_style_arc_rounded(metric.arc, true, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(metric.arc, true, LV_PART_INDICATOR);
     /* 原生端点随进度移动：彩色圆点、白边和淡色光晕。 */
     lv_obj_set_style_radius(metric.arc, LV_RADIUS_CIRCLE, LV_PART_KNOB);
     lv_obj_set_style_pad_all(metric.arc, -1, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(metric.arc, lv_color_hex(accent_color), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(metric.arc, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_border_width(metric.arc, 2, LV_PART_KNOB);
     lv_obj_set_style_border_color(metric.arc, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_border_color(metric.arc, lv_color_hex(PC_UI_DARK_CARD),
+                                  LV_PART_KNOB | PC_UI_DARK_STATE);
     lv_obj_set_style_border_opa(metric.arc, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_outline_width(metric.arc, 3, LV_PART_KNOB);
     lv_obj_set_style_outline_pad(metric.arc, 0, LV_PART_KNOB);
-    lv_obj_set_style_outline_color(metric.arc, lv_color_hex(accent_color), LV_PART_KNOB);
     lv_obj_set_style_outline_opa(metric.arc, LV_OPA_20, LV_PART_KNOB);
     lv_obj_set_style_opa(metric.arc, LV_OPA_TRANSP, LV_PART_KNOB);
 
     metric.value_label = pc_ui_small_label(parent, "--%", accent_color);
+    pc_ui_set_metric_color(&metric, accent_color);
     lv_obj_set_style_text_font(metric.value_label, &ui_font_chinese_24_4, 0);
     lv_obj_set_width(metric.value_label, 100);
     lv_obj_set_style_text_align(metric.value_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -272,14 +336,9 @@ static void pc_ui_update_metric(pc_ui_metric_t *metric, int value)
         lv_label_set_text_fmt(metric->value_label, "%d%%", value);
         lv_label_set_text(metric->status_label, status);
     }
-    lv_obj_set_style_arc_color(metric->arc, lv_color_hex(color),
-                               LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(metric->arc, lv_color_hex(color), LV_PART_KNOB);
-    lv_obj_set_style_outline_color(metric->arc, lv_color_hex(color), LV_PART_KNOB);
+    pc_ui_set_metric_color(metric, color);
     lv_obj_set_style_opa(metric->arc,
                          value > 0 ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_KNOB);
-    /* 数值跟随负载颜色，状态文字保持灰色，减少视觉干扰。 */
-    lv_obj_set_style_text_color(metric->value_label, lv_color_hex(color), 0);
 }
 
 static void pc_ui_update_history(const pc_monitor_snapshot_t *snapshot)
@@ -392,6 +451,26 @@ static void pc_ui_update_values(const pc_monitor_snapshot_t *snapshot)
     pc_ui_update_history(snapshot);
 }
 
+static void pc_ui_update_connection(const pc_monitor_snapshot_t *snapshot)
+{
+    // 以有效监视数据判断连接，避免仅插入 USB 时就点亮绿灯。
+    bool connected = snapshot->valid && snapshot->connected;
+    const char *text = !snapshot->valid ? "USB 等待连接" :
+                       (connected ? "USB 已连接" : "USB 已断开");
+    lv_obj_t *label = monitor_ui.connection_label;
+    if (strcmp(lv_label_get_text(label), text) == 0) return;
+
+    lv_label_set_text_static(label, text);
+    lv_obj_set_style_text_color(label, lv_color_hex(connected ? PC_UI_CONNECTED_COLOR :
+                                                   PC_UI_MUTED_COLOR), 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(connected ? PC_UI_CONNECTED_COLOR :
+                                                   PC_UI_DARK_MUTED), PC_UI_DARK_STATE);
+    if (connected)
+        lv_obj_clear_flag(monitor_ui.connection_dot, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_add_flag(monitor_ui.connection_dot, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void pc_ui_refresh(lv_timer_t *timer)
 {
     pc_monitor_snapshot_t snapshot;
@@ -401,25 +480,8 @@ static void pc_ui_refresh(lv_timer_t *timer)
     if (snapshot.version == monitor_ui.rendered_version) return;
     monitor_ui.rendered_version = snapshot.version;
 
-    if (!snapshot.valid)
-    {
-        lv_label_set_text(monitor_ui.connection_label, "等待电脑数据");
-        lv_obj_set_style_text_color(monitor_ui.connection_label,
-                                    lv_color_hex(PC_UI_WARNING_COLOR), 0);
-        return;
-    }
-    if (snapshot.connected)
-    {
-        lv_label_set_text(monitor_ui.connection_label, "已连接");
-        lv_obj_set_style_text_color(monitor_ui.connection_label,
-                                    lv_color_hex(PC_UI_GPU_COLOR), 0);
-    }
-    else
-    {
-        lv_label_set_text(monitor_ui.connection_label, "数据已断开");
-        lv_obj_set_style_text_color(monitor_ui.connection_label,
-                                    lv_color_hex(PC_UI_WARNING_COLOR), 0);
-    }
+    pc_ui_update_connection(&snapshot);
+    if (!snapshot.valid) return;
     pc_ui_update_values(&snapshot);
 }
 
@@ -432,12 +494,30 @@ static void pc_ui_create_header(lv_obj_t *root)
     lv_obj_set_grid_cell(header, LV_GRID_ALIGN_STRETCH, 0, 1,
                          LV_GRID_ALIGN_STRETCH, 0, 1);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 10, 0);
-    monitor_ui.connection_label = pc_ui_label(header, "等待电脑数据",
-                                               PC_UI_WARNING_COLOR);
-    lv_obj_align(monitor_ui.connection_label, LV_ALIGN_CENTER, 0, 0);
-    home_button = pc_ui_button(header, "返回主页");
+    // 与快捷键页共用相同间距，隐藏绿点时文字起点保持固定。
+    lv_obj_t *dot = pc_ui_panel(header, false);
+    monitor_ui.connection_dot = dot;
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(dot, 8, 8);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(PC_UI_CONNECTED_COLOR), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_align_to(dot, title, LV_ALIGN_OUT_RIGHT_MID, 20, 0);
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    monitor_ui.connection_label = pc_ui_label(header, "USB 等待连接", PC_UI_MUTED_COLOR);
+    lv_obj_set_style_text_color(monitor_ui.connection_label, lv_color_hex(PC_UI_DARK_MUTED),
+                                PC_UI_DARK_STATE);
+    lv_obj_align_to(monitor_ui.connection_label, title, LV_ALIGN_OUT_RIGHT_MID, 36, 0);
+    home_button = pc_ui_button(header, "返回主页", lv_palette_main(LV_PALETTE_RED));
     lv_obj_align(home_button, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_add_event_cb(home_button, pc_ui_home_clicked, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *theme_button = pc_ui_button(header, dark_mode ? "浅色" : "深色",
+                                           lv_color_hex(PC_UI_CPU_COLOR));
+    lv_obj_set_width(theme_button, 80);
+    lv_obj_align_to(theme_button, home_button, LV_ALIGN_OUT_LEFT_MID, -10, 0);
+    lv_obj_add_event_cb(theme_button, pc_ui_theme_clicked, LV_EVENT_CLICKED,
+                        lv_obj_get_child(theme_button, 0));
 }
 
 static void pc_ui_create_metrics(lv_obj_t *root)
@@ -517,6 +597,16 @@ static void pc_ui_create_overview(lv_obj_t *root)
     legend = pc_ui_small_label(chart_card, "CPU", PC_UI_CPU_COLOR);
     lv_obj_align(legend, LV_ALIGN_TOP_RIGHT, -130, 5);
     monitor_ui.history_chart = lv_chart_create(chart_card);
+    lv_obj_set_style_bg_color(monitor_ui.history_chart, lv_color_hex(PC_UI_DARK_CARD),
+                              PC_UI_DARK_STATE);
+    lv_obj_set_style_border_color(monitor_ui.history_chart, lv_color_hex(PC_UI_DARK_BORDER),
+                                  PC_UI_DARK_STATE);
+    lv_obj_set_style_line_color(monitor_ui.history_chart, lv_color_hex(PC_UI_DARK_BORDER),
+                                PC_UI_DARK_STATE);
+    lv_obj_set_style_text_color(monitor_ui.history_chart, lv_color_hex(PC_UI_DARK_MUTED),
+                                LV_PART_TICKS | PC_UI_DARK_STATE);
+    lv_obj_set_style_line_color(monitor_ui.history_chart, lv_color_hex(PC_UI_DARK_MUTED),
+                                LV_PART_TICKS | PC_UI_DARK_STATE);
     lv_obj_set_size(monitor_ui.history_chart, lv_pct(86), 118);
     lv_obj_align(monitor_ui.history_chart, LV_ALIGN_BOTTOM_MID, 14, -20);
     lv_chart_set_type(monitor_ui.history_chart, LV_CHART_TYPE_LINE);
@@ -602,6 +692,8 @@ void ui_pc_monitor_create(lv_obj_t *parent)
     monitor_ui.rendered_sequence = UINT32_MAX;
     monitor_ui.root = pc_ui_panel(parent, false);
     lv_obj_set_style_bg_color(monitor_ui.root, lv_color_hex(PC_UI_BG_COLOR), 0);
+    lv_obj_set_style_bg_color(monitor_ui.root, lv_color_hex(PC_UI_DARK_BG), PC_UI_DARK_STATE);
+    if (dark_mode) lv_obj_add_state(monitor_ui.root, PC_UI_DARK_STATE);
     lv_obj_set_style_bg_opa(monitor_ui.root, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(monitor_ui.root, 8, 0);
     lv_obj_set_style_pad_gap(monitor_ui.root, 6, 0);
@@ -612,6 +704,7 @@ void ui_pc_monitor_create(lv_obj_t *parent)
     pc_ui_create_header(monitor_ui.root);
     pc_ui_create_metrics(monitor_ui.root);
     pc_ui_create_overview(monitor_ui.root);
+    if (dark_mode) pc_ui_set_dark_state(monitor_ui.root);
     monitor_ui.refresh_timer = lv_timer_create(pc_ui_refresh, 500U, NULL);
     pc_ui_refresh(NULL);
 }

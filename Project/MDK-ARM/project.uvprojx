@@ -470,6 +470,11 @@
               <FilePath>..\..\App\LVGL\ui_clock.c</FilePath>
             </File>
             <File>
+              <FileName>ui_shortcut_console.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\ui_shortcut_console.c</FilePath>
+            </File>
+            <File>
               <FileName>ui_daplink.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\ui_daplink.c</FilePath>
@@ -513,6 +518,11 @@
               <FileName>ui_img_icon_time.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\LVGL\assets\images\ui_img_icon_time.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_img_icon_keyboard.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\LVGL\assets\images\ui_img_icon_keyboard.c</FilePath>
             </File>
             <File>
               <FileName>ui_font_chinese_96_4.c</FileName>
@@ -910,6 +920,11 @@
               <FilePath>..\..\App\Service\calculator_service.c</FilePath>
             </File>
             <File>
+              <FileName>shortcut_service.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\App\Service\shortcut_service.c</FilePath>
+            </File>
+            <File>
               <FileName>system_monitor.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\App\Service\system_monitor.c</FilePath>
@@ -1253,6 +1268,11 @@
               <FileName>usbd_dap.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\Platform\Port\USB\usbd_dap.c</FilePath>
+            </File>
+            <File>
+              <FileName>usbd_shortcut_hid.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Platform\Port\USB\usbd_shortcut_hid.c</FilePath>
             </File>
           </Files>
         </Group>
