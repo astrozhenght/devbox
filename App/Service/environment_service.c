@@ -2,7 +2,6 @@
 #include "bsp_sht30.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include <stdio.h>
 
 #define ENVIRONMENT_STALE_MS 10000U
 
@@ -31,7 +30,6 @@ void environment_service_sample(void)
     // 临界区只发布少量字段，绝不在关中断期间执行 I2C 或等待传感器。
     TickType_t now = xTaskGetTickCount();
     taskENTER_CRITICAL();
-    environment_status_t previous = latest.status;
     if (result == BSP_SHT30_OK)
     {
         latest.temperature_x10 = sample.temperature_x10;
@@ -42,10 +40,6 @@ void environment_service_sample(void)
     latest.status = status;
     latest.version++;
     taskEXIT_CRITICAL();
-
-    // 只在状态变化时记录，未接模块不会每两秒重复打印错误。
-    if (previous != status)
-        printf("[environment] SHT30 status=%u\r\n", (unsigned)status);
 }
 
 void environment_service_get_snapshot(environment_snapshot_t *snapshot)

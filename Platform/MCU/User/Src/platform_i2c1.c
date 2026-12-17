@@ -3,6 +3,9 @@
 #include "task.h"
 #include "semphr.h"
 
+// SHT30 和 24C08 共用 I2C1 总线。
+#define I2C1_BUS_HZ 50000U
+
 static I2C_HandleTypeDef shared_i2c;
 static StaticSemaphore_t bus_mutex_storage;
 static SemaphoreHandle_t bus_mutex;
@@ -61,7 +64,7 @@ static HAL_StatusTypeDef i2c1_hardware_init(void)
     gpio.Alternate = GPIO_AF4_I2C1;
     HAL_GPIO_Init(GPIOB, &gpio);
 
-    // 根据实际内核时钟计算标准模式时序；两个半周期均不少于 5us。
+    // 根据实际内核时钟和目标总线速率计算标准模式时序。
     // 本工程 HAL 的 GetPeriphCLKFreq 不支持 I2C，必须按实际时钟源读取。
     uint32_t clock = 0;
     switch (__HAL_RCC_GET_I2C1_SOURCE())
@@ -90,7 +93,8 @@ static HAL_StatusTypeDef i2c1_hardware_init(void)
     if (divider == 0U) return HAL_ERROR;
     uint32_t tick_ns = (uint32_t)((1000000000ULL * divider) / clock);
     if (tick_ns < 63U) return HAL_ERROR;
-    uint32_t half = (5000U + tick_ns - 1U) / tick_ns;
+    const uint32_t half_ns = 500000000U / I2C1_BUS_HZ;
+    uint32_t half = (half_ns + tick_ns - 1U) / tick_ns;
     uint32_t setup = (1000U + tick_ns - 1U) / tick_ns;
     uint32_t hold = (500U + tick_ns - 1U) / tick_ns;
     shared_i2c.Instance = I2C1;

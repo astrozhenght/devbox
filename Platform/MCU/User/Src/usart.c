@@ -410,6 +410,9 @@ FILE __stdout;
  *************************************************************************************************/
 int fputc(int ch, FILE *f)
 {
+    // 串口助手关闭 USART1 后，避免每个日志字符阻塞等待 100 ms。
+    if (huart1.Instance == NULL || (huart1.Instance->CR1 & USART_CR1_UE) == 0U)
+        return EOF;
     HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 100); // 发送单字节数据
     return (ch);
 }
