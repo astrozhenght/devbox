@@ -15,6 +15,12 @@
 #define CURRENT_ACCENT 0x2563A6
 #define TEMPERATURE_ACCENT 0xB85B2D
 #define NIGHT_TEXT 0x586B87
+#define WEATHER_DARK_STATE LV_STATE_USER_1
+#define WEATHER_DARK_BG 0x121417
+#define WEATHER_DARK_CARD 0x1E2229
+#define WEATHER_DARK_BORDER 0x353C47
+#define WEATHER_DARK_TEXT 0xF1F4F8
+#define WEATHER_DARK_MUTED 0xAAB6C6
 
 /* 三天预报的日期使用蓝色、琥珀色、绿色，卡片保持原来的白色背景。 */
 static const uint32_t forecast_accents[3] = {0x2563A6, 0x9B5D1D, 0x24745D};
@@ -45,6 +51,30 @@ typedef struct {
     char today[11];          // 上次检查的本机日期，格式YYYY-MM-DD；无有效日期时为空串
 } ui_weather_context_t;
 static ui_weather_context_t weather_ui;
+static bool weather_dark_mode = true;
+
+static void weather_set_dark_state(lv_obj_t *obj)
+{
+    if (weather_dark_mode)
+        lv_obj_add_state(obj, WEATHER_DARK_STATE);
+    else
+        lv_obj_clear_state(obj, WEATHER_DARK_STATE);
+
+    // LVGL 的用户状态不会传给子对象，逐个同步卡片、按钮和文字。
+    uint32_t count = lv_obj_get_child_cnt(obj);
+    for (uint32_t i = 0; i < count; i++)
+        weather_set_dark_state(lv_obj_get_child(obj, i));
+}
+
+static void weather_theme_clicked(lv_event_t *event)
+{
+    lv_obj_t *caption = lv_event_get_user_data(event);
+    weather_dark_mode = !weather_dark_mode;
+    lv_label_set_text(caption, weather_dark_mode ? "浅色" : "深色");
+    weather_set_dark_state(weather_ui.root);
+    // 状态栏在天气页面外，重新同步其背景和文字对比度。
+    ui_status_bar_attach_app(weather_ui.root);
+}
 
 static lv_obj_t *panel(lv_obj_t *parent,bool card)
 {
@@ -54,6 +84,8 @@ static lv_obj_t *panel(lv_obj_t *parent,bool card)
     if(card) {
         lv_obj_set_style_bg_opa(obj,LV_OPA_COVER,0);lv_obj_set_style_bg_color(obj,lv_color_white(),0);
         lv_obj_set_style_border_width(obj,1,0);lv_obj_set_style_border_color(obj,lv_color_hex(BORDER),0);
+        lv_obj_set_style_bg_color(obj,lv_color_hex(WEATHER_DARK_CARD),WEATHER_DARK_STATE);
+        lv_obj_set_style_border_color(obj,lv_color_hex(WEATHER_DARK_BORDER),WEATHER_DARK_STATE);
         lv_obj_set_style_radius(obj,8,0);
     }
     return obj;
@@ -62,6 +94,14 @@ static lv_obj_t *label(lv_obj_t *parent,const char *text,uint32_t color)
 {
     lv_obj_t *obj=lv_label_create(parent);lv_label_set_text(obj,text);
     lv_obj_set_style_text_color(obj,lv_color_hex(color),0);
+    uint32_t dark_color = color == TEXT ? WEATHER_DARK_TEXT :
+                          color == MUTED || color == NIGHT_TEXT ? WEATHER_DARK_MUTED :
+                          color == CURRENT_ACCENT ? 0x73BEFF :
+                          color == TEMPERATURE_ACCENT ? 0xFFB482 :
+                          color == forecast_accents[0] ? 0x73BEFF :
+                          color == forecast_accents[1] ? 0xF3BE72 :
+                          color == forecast_accents[2] ? 0x71D9B4 : color;
+    lv_obj_set_style_text_color(obj,lv_color_hex(dark_color),WEATHER_DARK_STATE);
     lv_label_set_long_mode(obj,LV_LABEL_LONG_DOT);return obj;
 }
 static void root_deleted(lv_event_t *event)
@@ -82,14 +122,22 @@ static lv_obj_t *button(lv_obj_t *parent,const char *text,lv_palette_t pressed,l
     lv_obj_t *obj=lv_btn_create(parent);lv_obj_remove_style_all(obj);lv_obj_set_size(obj,112,38);
     lv_obj_set_style_pad_all(obj,3,0);lv_obj_set_style_radius(obj,6,0);
     lv_obj_set_style_bg_opa(obj,LV_OPA_COVER,0);lv_obj_set_style_bg_color(obj,lv_color_white(),0);
+    lv_obj_set_style_bg_color(obj,lv_color_hex(WEATHER_DARK_CARD),WEATHER_DARK_STATE);
     lv_obj_set_style_text_color(obj,lv_color_hex(TEXT),0);
+    lv_obj_set_style_text_color(obj,lv_color_hex(WEATHER_DARK_TEXT),WEATHER_DARK_STATE);
     lv_obj_set_style_border_width(obj,1,0);lv_obj_set_style_border_color(obj,lv_color_hex(BORDER),0);
+    lv_obj_set_style_border_color(obj,lv_color_hex(WEATHER_DARK_BORDER),WEATHER_DARK_STATE);
     lv_obj_set_style_bg_color(obj,lv_palette_main(pressed),LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(obj,lv_palette_main(pressed),WEATHER_DARK_STATE|LV_STATE_PRESSED);
     lv_obj_set_style_text_color(obj,lv_color_white(),LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(obj,lv_color_white(),WEATHER_DARK_STATE|LV_STATE_PRESSED);
     lv_obj_set_style_bg_color(obj,lv_color_hex(0xEDF1F5),LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(obj,lv_color_hex(WEATHER_DARK_BORDER),WEATHER_DARK_STATE|LV_STATE_DISABLED);
     lv_obj_set_style_text_color(obj,lv_color_hex(0xA5AFBC),LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(obj,lv_color_hex(WEATHER_DARK_MUTED),WEATHER_DARK_STATE|LV_STATE_DISABLED);
     lv_obj_t *name=lv_label_create(obj);lv_label_set_text(name,text);lv_obj_center(name);
-    lv_obj_add_event_cb(obj,callback,LV_EVENT_CLICKED,NULL);return obj;
+    if (callback) lv_obj_add_event_cb(obj,callback,LV_EVENT_CLICKED,NULL);
+    return obj;
 }
 static void image(lv_obj_t *obj,uint8_t code,unsigned pixels)
 {
@@ -193,6 +241,7 @@ void ui_weather_create(lv_obj_t *parent)
     weather_ui.root=panel(parent,false);
     lv_obj_set_style_pad_all(weather_ui.root,8,0);
     lv_obj_set_style_bg_opa(weather_ui.root,LV_OPA_COVER,0);lv_obj_set_style_bg_color(weather_ui.root,lv_color_hex(BG),0);
+    lv_obj_set_style_bg_color(weather_ui.root,lv_color_hex(WEATHER_DARK_BG),WEATHER_DARK_STATE);
     lv_obj_set_style_text_font(weather_ui.root,&ui_font_chinese_24_4,0);
     lv_obj_set_style_text_color(weather_ui.root,lv_color_hex(TEXT),0);
     lv_obj_add_event_cb(weather_ui.root,root_deleted,LV_EVENT_DELETE,NULL);
@@ -208,6 +257,9 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(title,lv_palette_main(LV_PALETTE_PINK),0);
     lv_obj_t *spacer=panel(header,false);lv_obj_set_size(spacer,0,0);lv_obj_set_flex_grow(spacer,1);
     weather_ui.refresh=button(header,"刷新",LV_PALETTE_GREEN,refresh_clicked);
+    lv_obj_t *theme_button=button(header,weather_dark_mode?"浅色":"深色",LV_PALETTE_BLUE,NULL);
+    lv_obj_set_width(theme_button,80);
+    lv_obj_add_event_cb(theme_button,weather_theme_clicked,LV_EVENT_CLICKED,lv_obj_get_child(theme_button,0));
     (void)button(header,"返回主页",LV_PALETTE_RED,close_clicked);
     lv_obj_t *current=panel(weather_ui.root,true);
     lv_obj_set_grid_cell(current,LV_GRID_ALIGN_STRETCH,0,1,LV_GRID_ALIGN_STRETCH,1,1);
@@ -250,5 +302,7 @@ void ui_weather_create(lv_obj_t *parent)
     weather_ui.status=label(footer,"暂无天气数据",MUTED);lv_obj_set_width(weather_ui.status,0);lv_obj_set_flex_grow(weather_ui.status,1);
     lv_obj_set_style_text_align(weather_ui.status,LV_TEXT_ALIGN_RIGHT,0);
     weather_ui.version=UINT32_MAX;weather_ui.timer=lv_timer_create(update,200,NULL);update(NULL);
+    weather_set_dark_state(weather_ui.root);
+    ui_status_bar_attach_app(weather_ui.root);
     weather_service_poll(lv_tick_get());
 }
